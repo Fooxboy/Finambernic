@@ -32,7 +32,7 @@ test "$(cat "$apps/Imgs/Finambernic.png")" = custom
 
 # A partial download must not clobber the installed program or account data.
 mkdir "$data/watchlists" "$data/pending-orders"
-for path in accounts.json watchlists/example pending-orders/example; do
+for path in accounts.json sound.json watchlists/example pending-orders/example; do
     echo keep > "$data/$path"
 done
 cp "$program" "$card/expected"
@@ -46,7 +46,7 @@ test "$(cat "$program")" = old
 cp dist/Finambernic.sh "$launcher"
 sh "$launcher" --install-only
 cmp "$card/expected" "$program"
-for path in accounts.json watchlists/example pending-orders/example; do
+for path in accounts.json sound.json watchlists/example pending-orders/example; do
     test "$(cat "$data/$path")" = keep
 done
 test -z "$(find "$apps" -name '.program.*' -o -name '.icon.*')"

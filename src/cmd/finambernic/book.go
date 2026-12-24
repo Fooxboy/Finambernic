@@ -7,6 +7,7 @@ import (
 	"github.com/Fooxboy/Finambernic/src/internal/app"
 	"github.com/Fooxboy/Finambernic/src/internal/domain"
 	"github.com/Fooxboy/Finambernic/src/internal/order"
+	"github.com/Fooxboy/Finambernic/src/internal/sound"
 )
 
 // Only exact, unique matches are definitive. A missing row is not evidence
@@ -281,7 +282,11 @@ func (t *terminal) pollBook(now time.Time) {
 		} else {
 			select {
 			case r := <-t.operation.reply:
+				cue := t.tradeSounds.reply(t.operation.account, b, r)
 				t.applyBook(r, now)
+				if cue != sound.Silent {
+					t.play(cue)
+				}
 			default:
 			}
 		}

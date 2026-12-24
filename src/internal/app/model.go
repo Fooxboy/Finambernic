@@ -70,6 +70,8 @@ const (
 	FetchMarket
 	SaveMarket
 	FetchOperations
+	PreviewSound
+	SaveSound
 )
 
 const PageSize = 4
@@ -115,6 +117,7 @@ type Model struct {
 	Market                                    Browser
 	Depth                                     Depth
 	Menu                                      Menu
+	Sound                                     SoundMenu
 	Info                                      bool
 	InfoTab                                   int
 	Updated                                   time.Time
@@ -136,6 +139,7 @@ func (m *Model) Clear() {
 	m.Market = Browser{}
 	m.Depth = Depth{}
 	m.Menu = Menu{}
+	m.Sound.Open = false
 	m.Info, m.InfoTab = false, 0
 	m.Index, m.Offset, m.CashIndex, m.Period = 0, 0, 0, 0
 	m.Enlarged, m.Line, m.Total = false, false, false
@@ -183,7 +187,8 @@ func (m *Model) SetPortfolio(p portfolio.Portfolio) {
 			m.Enlarged = false
 			m.Info = false
 			m.Depth = Depth{}
-			m.Menu = Menu{}
+			// A holding can disappear while the user is editing sound settings.
+			m.Menu = Menu{Open: m.Sound.Open, Item: NavHoldings}
 		}
 	}
 	m.clamp()
@@ -324,7 +329,7 @@ func (m *Model) HandleAt(k Key, now time.Time) Effect {
 		switch m.Page {
 		case Welcome:
 			if m.Busy {
-				*m = Model{}
+				*m = Model{Sound: m.Sound}
 				return Logout
 			}
 			return Quit

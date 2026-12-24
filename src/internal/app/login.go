@@ -20,7 +20,8 @@ type Pairing struct {
 // ResetLogin clears the current session while preserving device capabilities.
 func (m *Model) ResetLogin() {
 	m.Keyboard.Clear()
-	*m = Model{Interactive: m.Interactive, CanResume: m.CanResume}
+	m.Sound.Open = false
+	*m = Model{Interactive: m.Interactive, CanResume: m.CanResume, Sound: m.Sound}
 }
 
 func (m *Model) exitInput(k Key) Effect {

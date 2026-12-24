@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/Fooxboy/Finambernic/src/internal/app"
+	"github.com/Fooxboy/Finambernic/src/internal/sound"
 )
 
 func TestNavigationScreens(t *testing.T) {
@@ -12,8 +13,9 @@ func TestNavigationScreens(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		p.Version = "1.0.0"
+		p.Version = "dev"
 		m := marketFixture()
+		m.Sound.Settings = sound.DefaultSettings()
 		m.Accounts = []app.AccountCard{{Alias: "Основной"}}
 		m.Portfolio.Rows = append(m.Portfolio.Rows, m.Market.Rows["SBER@MISX"])
 		m.Page = app.Holdings

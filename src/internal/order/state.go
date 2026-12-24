@@ -77,13 +77,19 @@ func (v Validity) Compatible(other Validity) bool {
 type Status int32
 
 const (
-	StatusNew     Status = 1
-	Partial       Status = 2
-	Filled        Status = 3
-	Canceled      Status = 5
-	PendingCancel Status = 7
-	Rejected      Status = 9
-	Watching      Status = 21
+	StatusNew          Status = 1
+	Partial            Status = 2
+	Filled             Status = 3
+	Canceled           Status = 5
+	PendingCancel      Status = 7
+	Rejected           Status = 9
+	PendingNew         Status = 11
+	Failed             Status = 16
+	Forwarding         Status = 17
+	Waiting            Status = 18
+	DeniedByBroker     Status = 19
+	RejectedByExchange Status = 20
+	Watching           Status = 21
 )
 
 func (s Status) String() string {
@@ -99,7 +105,7 @@ var statusNames = map[Status]string{
 
 func (s Status) Final() bool {
 	switch s {
-	case Filled, 4, Canceled, 6, Rejected, 13, 16, 19, 20, 22, 23, 28, 31:
+	case Filled, 4, Canceled, 6, Rejected, 13, Failed, DeniedByBroker, RejectedByExchange, 22, 23, 28, 31:
 		return true
 	}
 	return false

@@ -78,10 +78,15 @@ func (m *Model) MenuSymbol() string {
 }
 
 func (m *Model) menuInput(k Key, now time.Time) Effect {
+	if m.Sound.Open {
+		return m.Sound.input(k)
+	}
 	menu := &m.Menu
 	switch k {
 	case Help, Back:
 		menu.Open = false
+	case Prev:
+		m.Sound.open()
 	case Toggle:
 		menu.Open, m.Help = false, true
 	case ActionY:

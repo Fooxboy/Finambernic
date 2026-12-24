@@ -40,9 +40,11 @@ type trader interface {
 type tradeResult struct {
 	state   order.State
 	message string
-	// Set only when no write could have reached the broker. Never restore an
-	// editable ticket after an ambiguous response.
+	// No command was sent or the broker definitively refused it. Never
+	// restore an editable ticket after an ambiguous response.
 	notSent bool
+	// Only a definitive rejection from PlaceOrder, not a local check or cancel.
+	placementRejected bool
 }
 
 func rejected(msg string) tradeResult { return tradeResult{notSent: true, message: msg} }
@@ -294,7 +296,14 @@ func submit(ctx context.Context, src trader, j journal, account string, t app.Ti
 	if err == nil && (!sameOrder(s, r) || r.ClientID != s.ClientID || r.Status == 0) {
 		err = finam.ErrOrderUnknown
 	}
-	return finishTrade(j, s, r, err)
+	result := finishTrade(j, s, r, err)
+	if result.notSent {
+		switch status.Code(err) {
+		case codes.InvalidArgument, codes.FailedPrecondition:
+			result.placementRejected = true
+		}
+	}
+	return result
 }
 
 func cancelTrade(ctx context.Context, src trader, j journal, account string, s order.State) tradeResult {

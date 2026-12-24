@@ -20,6 +20,7 @@ import (
 	"github.com/Fooxboy/Finambernic/src/internal/platform/window"
 	"github.com/Fooxboy/Finambernic/src/internal/resume"
 	"github.com/Fooxboy/Finambernic/src/internal/run"
+	"github.com/Fooxboy/Finambernic/src/internal/sound"
 	"github.com/Fooxboy/Finambernic/src/internal/ui"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -64,6 +65,8 @@ func start(path string) error {
 		interactive = errors.Is(err, os.ErrNotExist)
 	}
 	t := &terminal{file: path, journal: journalFor(path), renderer: renderer, dirty: true, model: app.Model{Interactive: interactive}}
+	t.initSound()
+	defer t.closeSound()
 	if !desktop {
 		t.pad = &app.Gamepad{}
 	}
@@ -104,6 +107,8 @@ type terminal struct {
 	pending     orderLoad
 	operation   bookOperation
 	nextBook    time.Time
+	audio       feedback
+	tradeSounds tradeSounds
 	journal     journal
 	memory      loginMemory
 	auth        func(context.Context, string) connection
@@ -184,6 +189,8 @@ func (t *terminal) logout() {
 }
 
 func (t *terminal) closeSession() {
+	t.tradeSounds = tradeSounds{}
+	t.audio.link = connectionSounds{}
 	t.market.close()
 	t.stopBook()
 	t.stopOrder()
@@ -209,6 +216,7 @@ func (t *terminal) connected(r connection) {
 	m := &t.model
 	m.Busy = false
 	if r.err != nil {
+		t.play(sound.Error)
 		if m.Page == app.PairPhone {
 			m.Page = app.Welcome
 		}
@@ -228,6 +236,7 @@ func (t *terminal) connected(r connection) {
 	}
 	m.Keyboard.Clear()
 	m.Restoring = false
+	t.play(sound.Login)
 	m.Error = ""
 	t.current = r
 	m.ViewOnly = r.session.ReadOnly
@@ -243,6 +252,9 @@ func (t *terminal) connected(r connection) {
 }
 
 func (t *terminal) frame(keys []window.Key) (*image.RGBA, bool) {
+	if t.audio.start {
+		t.startSound()
+	}
 	now := time.Now()
 	for _, key := range keys {
 		if t.pad != nil {
@@ -255,7 +267,14 @@ func (t *terminal) frame(keys []window.Key) (*image.RGBA, bool) {
 		if key == app.CancelHold && t.model.Book.Writing() && t.operation.cancel != nil {
 			t.operation.cancel()
 		}
-		switch t.model.HandleAt(key, now) {
+		effect, cue := t.model.HandleInput(key, now)
+		if key == app.CancelHold || !t.model.Sound.Settings.Enabled(t.audio.last) || effect == app.PreviewSound {
+			t.stopSound()
+		}
+		t.play(cue)
+		switch effect {
+		case app.SaveSound:
+			t.saveSound()
 		case app.Quit:
 			return nil, true
 		case app.SaveAndQuit:
@@ -295,6 +314,8 @@ func (t *terminal) frame(keys []window.Key) (*image.RGBA, bool) {
 		case app.ConfirmSession, app.UpdateAccounts:
 			t.showAccounts()
 		case app.OpenAccount:
+			t.tradeSounds = tradeSounds{}
+			t.audio.link = connectionSounds{}
 			t.stopPreviews()
 			if t.feed != nil {
 				t.feed.Close()
@@ -303,6 +324,8 @@ func (t *terminal) frame(keys []window.Key) (*image.RGBA, bool) {
 			t.openMarketAccount(id)
 			t.feed = run.Start(context.Background(), t.current.client, id, finam.Watch)
 		case app.LeaveAccount:
+			t.tradeSounds = tradeSounds{}
+			t.audio.link = connectionSounds{}
 			if t.feed != nil {
 				t.feed.Close()
 				t.feed = nil
@@ -310,10 +333,12 @@ func (t *terminal) frame(keys []window.Key) (*image.RGBA, bool) {
 			t.showAccounts()
 		}
 	}
+	beforeError := t.model.Error
 	t.pollPairing(now)
 	select {
 	case result := <-t.connect:
 		t.connected(result)
+		beforeError = t.model.Error // Login handles its own result.
 		t.dirty = true
 	default:
 	}
@@ -322,8 +347,22 @@ func (t *terminal) frame(keys []window.Key) (*image.RGBA, bool) {
 	if t.feed != nil && t.feed.Poll(&t.model, now) {
 		t.dirty = true
 	}
+	if t.model.Error != "" && t.model.Error != beforeError {
+		t.play(sound.Error)
+	}
+	t.play(t.audio.link.observe(&t.model, now))
+	stage := t.model.Ticket.Stage
 	t.pollOrder(now)
+	if stage != t.model.Ticket.Stage {
+		switch {
+		case t.model.Ticket.Stage == app.ReviewOrder:
+			t.play(sound.Review)
+		case t.model.Ticket.Message != "":
+			t.play(sound.Blocked)
+		}
+	}
 	t.pollBook(now)
+	t.holdSound()
 	if !now.Before(t.nextFrame) && ui.Animating(&t.model) {
 		t.model.Spinner = (t.model.Spinner + 1) % 16
 		t.dirty = true

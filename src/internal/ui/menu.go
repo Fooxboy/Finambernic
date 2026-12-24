@@ -8,15 +8,22 @@ import (
 )
 
 func (p *Renderer) navigation(m *app.Model) {
+	if m.Sound.Open {
+		p.soundMenu(&m.Sound)
+		return
+	}
 	p.logo(19, 15)
 	p.text(56, 40, -25, ink, "Меню")
 	p.label(149, 38, 16, 102, muted, p.Version)
-	if m.Account >= 0 && m.Account < len(m.Accounts) {
+	if m.Sound.SaveError {
+		p.text(255, 37, 16, chartDown, "Настройки звука не сохранены")
+	} else if m.Account >= 0 && m.Account < len(m.Accounts) {
 		name, _ := accountLabels(m.Accounts[m.Account])
-		p.label(260, 37, 17, 245, muted, name)
+		p.label(260, 37, 17, 225, muted, name)
 	}
-	p.marketBadge(513, 16, 54, p.key("F1", "Start"))
-	p.text(576, 35, 15, ink, "Назад")
+	p.marketBadge(498, 16, 34, p.key("Q", "L1"))
+	p.speakerIcon(543, 29, &m.Sound)
+	p.text(579, 35, -16, ink, "Звук")
 	depth := "Выбрать бумагу"
 	if symbol := m.MenuSymbol(); symbol != "" {
 		depth = displaySymbol(symbol)
