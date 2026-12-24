@@ -19,7 +19,7 @@ func (c *Client) GetAccount(ctx context.Context, accountID string) (domain.Accou
 	if strings.TrimSpace(accountID) == "" {
 		return domain.Account{}, errors.New("GetAccount: missing account ID")
 	}
-	ctx, cancel, err := c.authorize(ctx, accountID, false)
+	ctx, cancel, err := c.authorize(ctx, accountID, readRequest)
 	if err != nil {
 		return domain.Account{}, err
 	}
@@ -38,7 +38,7 @@ func (c *Client) SubscribeAccount(ctx context.Context, accountID string, emit fu
 	if strings.TrimSpace(accountID) == "" || emit == nil {
 		return errors.New("SubscribeAccount: account ID and callback are required")
 	}
-	ctx, cancel, err := c.authorize(ctx, accountID, true)
+	ctx, cancel, err := c.authorize(ctx, accountID, readStream)
 	if err != nil {
 		return err
 	}

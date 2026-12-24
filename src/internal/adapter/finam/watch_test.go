@@ -57,7 +57,7 @@ func TestWatchRetryBudgetAndCancellation(t *testing.T) {
 }
 
 func TestWatchDoesNotRetryPermissionOrApplicationErrors(t *testing.T) {
-	for _, fail := range []error{context.Canceled, ErrReadOnlyRequired, status.Error(codes.PermissionDenied, "denied"), status.Error(codes.ResourceExhausted, "quota"), errMarketResponse} {
+	for _, fail := range []error{context.Canceled, ErrAccountDenied, status.Error(codes.PermissionDenied, "denied"), status.Error(codes.ResourceExhausted, "quota"), errMarketResponse} {
 		calls := 0
 		err := Watch(t.Context(), func(ctx context.Context) error { calls++; return fail }, nil)
 		if !errors.Is(err, fail) || calls != 1 {

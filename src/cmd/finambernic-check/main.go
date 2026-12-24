@@ -28,8 +28,8 @@ type options struct {
 
 func main() {
 	var o options
-	flag.StringVar(&o.file, "key-file", "", "путь к локальному файлу с ключом «Просмотр»")
-	flag.BoolVar(&o.allowFullKey, "allow-full-key", false, "принять полный ключ для диагностики на ПК, все запросы только на чтение")
+	flag.StringVar(&o.file, "key-file", "", "путь к локальному файлу с секретным ключом")
+	flag.BoolVar(&o.allowFullKey, "allow-full-key", true, "принимать ключ с полным доступом для диагностики")
 	flag.StringVar(&o.account, "account", "", "номер счёта по порядку от 1, all для всех счетов или market только для рынка")
 	flag.StringVar(&o.symbol, "symbol", "SBER@MISX", "тикер@MIC для рыночных данных")
 	flag.DurationVar(&o.watch, "watch", 0, "время ожидания данных каждой подписки, например 10s")
@@ -65,11 +65,7 @@ func run(ctx context.Context, o options) error {
 	if err != nil {
 		return err
 	}
-	open := finam.Open
-	if o.allowFullKey {
-		open = finam.OpenForDiagnostics
-	}
-	c, err := open(ctx, key)
+	c, err := finam.Open(ctx, key)
 	if err != nil {
 		return err
 	}
@@ -80,6 +76,8 @@ func run(ctx context.Context, o options) error {
 	}
 	if session.ReadOnly {
 		fmt.Println("Auth + TokenDetails OK · ключ «Просмотр»")
+	} else if !o.allowFullKey {
+		return errors.New("полный ключ исключён параметром -allow-full-key=false")
 	} else {
 		fmt.Println("Auth + TokenDetails OK · полный ключ, клиент ограничен чтением")
 	}

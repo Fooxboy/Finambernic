@@ -13,6 +13,7 @@ import (
 	"github.com/Fooxboy/Finambernic/src/internal/app"
 	"github.com/Fooxboy/Finambernic/src/internal/domain"
 	"github.com/Fooxboy/Finambernic/src/internal/portfolio"
+	"github.com/skip2/go-qrcode"
 )
 
 func TestAccountAmount(t *testing.T) {
@@ -114,4 +115,31 @@ func TestScreens(t *testing.T) {
 	render("cash")
 	m.Handle(app.Help)
 	render("help")
+	r, err = New(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m = app.Model{Interactive: true}
+	render("login-choices")
+	m.Handle(app.Help)
+	render("login-help")
+	m.Handle(app.Back)
+	m.Handle(app.Accept)
+	render("login-manual")
+	m.Handle(app.Back)
+	m.Handle(app.Down)
+	m.Handle(app.Accept)
+	qr, err := qrcode.New("https://192.0.2.1:49152/#exampleOnlyZeroNetworkAccess1234", qrcode.Medium)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Pair = app.Pairing{Matrix: qr.Bitmap(), Fingerprint: "404FF0E230EF7AA45327A286B71B91F83D275CB1EB53EF582E4444AAA4449E73", Seconds: 299}
+	render("login-qr")
+	m.Pair.Step = app.VerifyPhone
+	m.Pair.Code = "106830"
+	render("login-check")
+	m.Pair.Step = app.SendKey
+	render("login-send")
+	m.Busy = true
+	render("login-wait")
 }

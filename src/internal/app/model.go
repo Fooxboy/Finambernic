@@ -33,6 +33,8 @@ const (
 	Holdings
 	Instrument
 	Cash
+	EnterKey
+	PairPhone
 )
 
 type Effect int
@@ -46,6 +48,8 @@ const (
 	OpenAccount
 	LeaveAccount
 	Quit
+	StartPairing
+	ApprovePairing
 )
 
 const PageSize = 4
@@ -68,8 +72,11 @@ type AccountCard struct {
 
 type Model struct {
 	Page                                      Page
+	Interactive, PhoneSelected                bool
+	Keyboard                                  Keyboard
+	Pair                                      Pairing
 	Help, Enlarged, Line, Total               bool
-	Busy, FullKey, ConfirmFull                bool
+	Busy, ConfirmFull                         bool
 	ConfirmLogout, LogoutSelected             bool
 	Error                                     string
 	Accounts                                  []AccountCard
@@ -133,6 +140,8 @@ func (m *Model) clamp() {
 
 func (m *Model) Handle(k Key) Effect {
 	if k == Close {
+		m.Keyboard.Clear()
+		m.Pair = Pairing{}
 		return Quit
 	}
 	if m.ConfirmLogout {
@@ -141,12 +150,15 @@ func (m *Model) Handle(k Key) Effect {
 			m.LogoutSelected = k == Right
 		case Back, Accept:
 			if k == Accept && m.LogoutSelected {
-				*m = Model{}
+				m.resetLogin()
 				return Logout
 			}
 			m.ConfirmLogout, m.LogoutSelected = false, false
 		}
 		return None
+	}
+	if m.Interactive && (m.Page == Welcome || m.Page == EnterKey || m.Page == PairPhone) {
+		return m.loginInput(k)
 	}
 	if k == Help {
 		m.Help = !m.Help

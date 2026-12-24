@@ -15,6 +15,8 @@ import (
 func (p *Renderer) Draw(m *app.Model) *image.RGBA {
 	p.box(0, 0, 640, 480, base)
 	switch {
+	case m.Interactive && (m.Page == app.Welcome || m.Page == app.EnterKey || m.Page == app.PairPhone):
+		p.deviceLogin(m)
 	case m.Help && m.Page == app.Welcome:
 		p.connectHelp()
 	case m.Help:
@@ -44,19 +46,23 @@ func (p *Renderer) Draw(m *app.Model) *image.RGBA {
 		p.holdings(m)
 	}
 	if m.ConfirmLogout {
-		p.logoutDialog(m.LogoutSelected)
+		p.logoutDialog(m.LogoutSelected, m.Interactive)
 	}
 	return p.img
 }
 
-func (p *Renderer) logoutDialog(leave bool) {
+func (p *Renderer) logoutDialog(leave, interactive bool) {
 	shade := image.NewUniform(color.RGBA{A: 176})
 	draw.Draw(p.img, p.img.Bounds(), shade, image.Point{}, draw.Over)
 	p.round(90, 112, 460, 214, 15, edge)
 	p.round(91, 113, 458, 212, 14, surface)
 	p.text(118, 159, -27, ink, "Выйти из Финама?")
 	p.text(118, 196, 18, muted, "Вы вернётесь на экран входа.")
-	p.text(118, 221, 18, muted, "Ключ останется на устройстве.")
+	note := "Ключ останется на устройстве."
+	if interactive {
+		note = "Для нового входа понадобится ключ."
+	}
+	p.text(118, 221, 18, muted, note)
 	p.button(118, 250, 194, "Остаться", !leave)
 	p.button(328, 250, 194, "Выйти", leave)
 	p.footer("← →", "Выбор", p.key("Enter", "A"), "Подтвердить", p.key("Esc", "B"), "Отмена")
@@ -227,16 +233,17 @@ func (p *Renderer) connectHelp() {
 	p.text(24, 101, -26, ink, "Как подключиться")
 	lines := []string{
 		"1. Откройте api.finam.ru/tokens на компьютере.",
-		"2. Выпустите ключ с правом «Просмотр».",
+		"2. Выберите счета и права доступа для ключа.",
 		"3. Сохраните ключ одной строкой в файле finam.txt.",
 		"Папка в Windows",
 		"%LOCALAPPDATA%\\Finambernic\\private",
 		"4. Вернитесь назад и нажмите Enter. Выберите счёт.",
 	}
 	if !p.pc {
-		lines[2] = "3. Запустите приложение с параметром -key-file."
-		lines[3] = "Укажите путь к файлу с ключом для просмотра."
-		lines[4] = "Не храните ключ на общей карте памяти."
+		lines[0] = "1. Откройте api.finam.ru/tokens на телефоне."
+		lines[2] = "3. Введите ключ с помощью экранной клавиатуры"
+		lines[3] = "или передайте его с телефона по QR-коду."
+		lines[4] = "Подходит и ключ с полным доступом."
 		lines[5] = "4. Нажмите A и выберите счёт."
 	}
 	for i, s := range lines {

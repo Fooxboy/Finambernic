@@ -29,9 +29,9 @@ const (
 )
 
 var (
-	ErrReadOnlyRequired = errors.New("требуется ключ Финама с правом «Просмотр»")
-	ErrAccountDenied    = errors.New("счёт недоступен для этого ключа")
-	ErrInvalidSession   = errors.New("некорректный ответ авторизации или истёк срок сессии")
+	ErrAccountDenied  = errors.New("счёт недоступен для этого ключа")
+	ErrTradingDenied  = errors.New("ключ не разрешает торговлю")
+	ErrInvalidSession = errors.New("некорректный ответ авторизации или истёк срок сессии")
 )
 
 type Client struct {
@@ -42,10 +42,9 @@ type Client struct {
 	assets   assets.AssetsServiceClient
 
 	// Only one caller refreshes credentials. Others can cancel while waiting.
-	gate         chan struct{}
-	secret       string
-	access       access
-	allowFullKey bool
+	gate   chan struct{}
+	secret string
+	access access
 }
 
 type access struct {
@@ -98,7 +97,7 @@ func Probe(ctx context.Context) (time.Time, error) {
 
 // Clock returns the broker's UTC time. It never sets the local system clock.
 func (c *Client) Clock(ctx context.Context) (time.Time, error) {
-	ctx, cancel, err := c.authorize(ctx, "", false)
+	ctx, cancel, err := c.authorize(ctx, "", readRequest)
 	if err != nil {
 		return time.Time{}, err
 	}
@@ -117,18 +116,9 @@ func clock(ctx context.Context, client assets.AssetsServiceClient) (time.Time, e
 	return r.Timestamp.AsTime(), nil
 }
 
-// Open authenticates immediately. The secret stays in memory for renewal.
+// Open authenticates both kinds of key. Session.ReadOnly describes the key,
+// while the RPC allowlists determine what this client can actually do.
 func Open(ctx context.Context, secret string) (*Client, error) {
-	return open(ctx, secret, false)
-}
-
-// OpenForDiagnostics also accepts a trading-capable secret on a trusted PC.
-// The connection has exactly the same read-only RPC allowlist as Open.
-func OpenForDiagnostics(ctx context.Context, secret string) (*Client, error) {
-	return open(ctx, secret, true)
-}
-
-func open(ctx context.Context, secret string, allowFullKey bool) (*Client, error) {
 	if strings.TrimSpace(secret) == "" {
 		return nil, errors.New("пустой ключ")
 	}
@@ -137,7 +127,6 @@ func open(ctx context.Context, secret string, allowFullKey bool) (*Client, error
 		return nil, rpcError("connect", err)
 	}
 	c := newClient(conn, secret)
-	c.allowFullKey = allowFullKey
 	if _, err = c.Session(ctx); err != nil {
 		c.Close()
 		return nil, err
@@ -167,6 +156,7 @@ func (c *Client) Close() error {
 }
 
 // Session returns a detached copy so callers cannot change the account allowlist.
+// Request a fresh snapshot before checking permissions for a new action.
 func (c *Client) Session(ctx context.Context) (domain.Session, error) {
 	a, err := c.credentials(ctx)
 	if err != nil {
@@ -209,9 +199,6 @@ func (c *Client) credentials(ctx context.Context) (access, error) {
 	if err != nil {
 		return access{}, rpcError("TokenDetails", err)
 	}
-	if !details.GetReadonly() && !c.allowFullKey {
-		return access{}, ErrReadOnlyRequired
-	}
 	if !details.GetExpiresAt().IsValid() || time.Until(details.ExpiresAt.AsTime()) <= refreshWindow {
 		return access{}, ErrInvalidSession
 	}
@@ -232,13 +219,50 @@ func (c *Client) credentials(ctx context.Context) (access, error) {
 	return c.access, nil
 }
 
-func (c *Client) authorize(ctx context.Context, accountID string, stream bool) (context.Context, context.CancelFunc, error) {
+type requestKind uint8
+
+const (
+	readRequest requestKind = iota + 1
+	readStream
+	tradeRequest
+)
+
+// CheckTradeAccess can be used before opening an order form. It never submits
+// an order. A future order RPC must also use authorize with tradeRequest so
+// that permissions are checked against the exact token sent to the broker.
+func (c *Client) CheckTradeAccess(ctx context.Context, accountID string) error {
+	_, err := c.accessFor(ctx, accountID, tradeRequest)
+	return err
+}
+
+func (c *Client) accessFor(ctx context.Context, accountID string, kind requestKind) (access, error) {
 	a, err := c.credentials(ctx)
 	if err != nil {
-		return nil, nil, err
+		return access{}, err
 	}
-	if accountID != "" && !slices.Contains(a.session.AccountIDs, accountID) {
-		return nil, nil, ErrAccountDenied
+	switch kind {
+	case readRequest, readStream:
+		// Clock and market data do not require a brokerage account.
+		if accountID != "" && !a.session.CanView(accountID) {
+			return access{}, ErrAccountDenied
+		}
+	case tradeRequest:
+		if !a.session.CanView(accountID) {
+			return access{}, ErrAccountDenied
+		}
+		if !a.session.CanTrade(accountID) {
+			return access{}, ErrTradingDenied
+		}
+	default:
+		return access{}, errors.New("unknown request kind")
+	}
+	return a, nil
+}
+
+func (c *Client) authorize(ctx context.Context, accountID string, kind requestKind) (context.Context, context.CancelFunc, error) {
+	a, err := c.accessFor(ctx, accountID, kind)
+	if err != nil {
+		return nil, nil, err
 	}
 	md, _ := metadata.FromOutgoingContext(ctx)
 	if md == nil {
@@ -247,7 +271,7 @@ func (c *Client) authorize(ctx context.Context, accountID string, stream bool) (
 	md.Set("authorization", "Bearer "+a.token)
 	ctx = metadata.NewOutgoingContext(ctx, md)
 	deadline := a.session.ExpiresAt
-	if !stream {
+	if kind != readStream {
 		deadline = time.Now().Add(requestTimeout)
 	}
 	ctx, cancel := context.WithDeadline(ctx, deadline)

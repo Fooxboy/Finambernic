@@ -96,7 +96,7 @@ func TestWelcomeAndAccountSelection(t *testing.T) {
 func TestLogoutRequiresExplicitSelection(t *testing.T) {
 	for _, page := range []Page{Accounts, Welcome} {
 		initial := Model{
-			Page: page, FullKey: true, ConfirmFull: page == Welcome, Account: 1,
+			Page: page, ConfirmFull: page == Welcome, Account: 1,
 			Accounts: []AccountCard{{Masked: "first"}, {Masked: "second"}},
 		}
 		m := initial
@@ -241,7 +241,7 @@ func TestAccountBoundStateCleared(t *testing.T) {
 		{Instrument, Refresh, OpenAccount, Holdings},
 	} {
 		m := Model{
-			Page: tc.page, Account: 1, Accounts: []AccountCard{{Masked: "first"}, {Masked: "second"}}, FullKey: true,
+			Page: tc.page, Account: 1, Accounts: []AccountCard{{Masked: "first"}, {Masked: "second"}},
 			Portfolio: samplePortfolio("a", "b", "c", "d", "e"), Updated: time.Now(),
 			AccountOffline: true, QuotesOffline: true, Error: "test",
 			Index: 4, Offset: 1, CashIndex: 1, Period: 1, Enlarged: true, Total: true, Line: true,
@@ -249,7 +249,7 @@ func TestAccountBoundStateCleared(t *testing.T) {
 		}
 		press(t, &m, tc.key, tc.effect, tc.target)
 		want := Model{
-			Page: tc.target, Account: 1, Accounts: []AccountCard{{Masked: "first"}, {Masked: "second"}}, FullKey: true,
+			Page: tc.target, Account: 1, Accounts: []AccountCard{{Masked: "first"}, {Masked: "second"}},
 			Busy: tc.effect == OpenAccount, History: make(map[Series]History),
 		}
 		if !reflect.DeepEqual(m, want) {

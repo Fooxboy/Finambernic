@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"os"
 	"strings"
 	"testing"
@@ -15,7 +16,7 @@ import (
 
 func TestConnections(t *testing.T) {
 	term := terminal{}
-	term.connected(connection{err: finam.ErrReadOnlyRequired})
+	term.connected(connection{err: finam.ErrAccountDenied})
 	if term.model.Error == "" || term.model.ConfirmFull {
 		t.Fatal("login error treated as a successful connection")
 	}
@@ -74,7 +75,7 @@ func TestLiveViews(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
-	conn := login(ctx, file, os.Getenv("FINAMBERNIC_LIVE_ALLOW_FULL") == "1")
+	conn := login(ctx, file)
 	if conn.err != nil {
 		t.Fatal(conn.err)
 	}
@@ -110,8 +111,13 @@ func TestLiveViews(t *testing.T) {
 	}
 	matched := !m.LabelsFailed
 	for i, id := range conn.session.AccountIDs {
+		err := conn.client.CheckTradeAccess(ctx, id)
+		if conn.session.ReadOnly && !errors.Is(err, finam.ErrTradingDenied) || !conn.session.ReadOnly && err != nil {
+			t.Fatal("account permission check disagrees with TokenDetails")
+		}
 		matched = matched && conn.labels[accountKey(id)].Name != "" && m.Accounts[i].Kind != ""
 	}
+	t.Log("verified trading permissions without sending orders, readonly:", conn.session.ReadOnly)
 	t.Log("account picker loaded, local names and types matched all accounts:", matched)
 	for i := range m.Accounts {
 		if i != 0 {

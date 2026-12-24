@@ -23,7 +23,7 @@ func (c *Client) LastQuote(ctx context.Context, symbol string) (domain.Quote, er
 	if symbol == "" {
 		return domain.Quote{}, errors.New("LastQuote: symbol is required")
 	}
-	ctx, cancel, err := c.authorize(ctx, "", false)
+	ctx, cancel, err := c.authorize(ctx, "", readRequest)
 	if err != nil {
 		return domain.Quote{}, err
 	}
@@ -58,7 +58,7 @@ func (c *Client) Bars(ctx context.Context, symbol, timeframe string, from, to ti
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel, err := c.authorize(ctx, "", false)
+	ctx, cancel, err := c.authorize(ctx, "", readRequest)
 	if err != nil {
 		return nil, err
 	}
@@ -99,7 +99,7 @@ func (c *Client) SubscribeQuote(ctx context.Context, symbols []string, emit func
 			req.Symbols = append(req.Symbols, s)
 		}
 	}
-	ctx, cancel, err := c.authorize(ctx, "", true)
+	ctx, cancel, err := c.authorize(ctx, "", readStream)
 	if err != nil {
 		return err
 	}

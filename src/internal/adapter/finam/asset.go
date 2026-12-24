@@ -20,7 +20,7 @@ func (c *Client) GetAsset(ctx context.Context, accountID, symbol string) (domain
 	if strings.TrimSpace(accountID) == "" || symbol == "" {
 		return domain.Asset{}, errors.New("GetAsset: account ID and symbol are required")
 	}
-	ctx, cancel, err := c.authorize(ctx, accountID, false)
+	ctx, cancel, err := c.authorize(ctx, accountID, readRequest)
 	if err != nil {
 		return domain.Asset{}, err
 	}
@@ -37,7 +37,7 @@ func (c *Client) GetAssetParams(ctx context.Context, accountID, symbol string) (
 	if strings.TrimSpace(accountID) == "" || symbol == "" {
 		return domain.AssetParams{}, errors.New("GetAssetParams: account ID and symbol are required")
 	}
-	ctx, cancel, err := c.authorize(ctx, accountID, false)
+	ctx, cancel, err := c.authorize(ctx, accountID, readRequest)
 	if err != nil {
 		return domain.AssetParams{}, err
 	}

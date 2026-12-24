@@ -33,7 +33,7 @@ func main() {
 			path = filepath.Join(dir, "Finambernic", "private", "finam.txt")
 		}
 	}
-	flag.StringVar(&path, "key-file", path, "путь к локальному файлу с ключом для просмотра")
+	flag.StringVar(&path, "key-file", path, "путь к локальному файлу с секретным ключом")
 	flag.Parse()
 	if err := start(path); err != nil {
 		fmt.Fprintln(os.Stderr, "Не удалось открыть окно Finambernic:", err)
@@ -46,14 +46,21 @@ func start(path string) error {
 	if err != nil {
 		return err
 	}
-	t := &terminal{file: path, renderer: renderer, dirty: true}
+	// No configuration file is needed on a handheld. Older launchers may
+	// still pass the original (non-existent) key file.
+	interactive := path == ""
+	if !interactive {
+		_, err := os.Stat(path)
+		interactive = errors.Is(err, os.ErrNotExist)
+	}
+	t := &terminal{file: path, renderer: renderer, dirty: true, model: app.Model{Interactive: interactive}}
 	defer t.logout()
 	return window.Run(t.frame)
 }
 
 type connection struct {
 	client       *finam.Client
-	session      domain.Session
+	session      domain.Session // Login snapshot for account ordering. Check current rights via the client.
 	labels       labels
 	labelsFailed bool
 	err          error
@@ -71,18 +78,25 @@ type terminal struct {
 	stopPreview context.CancelFunc
 	dirty       bool
 	nextFrame   time.Time
+	phone       phoneSession
+	auth        func(context.Context, string) connection
 }
 
-func login(ctx context.Context, file string, full bool) connection {
+func login(ctx context.Context, file string) connection {
 	secret, err := keyfile.Read(file)
 	if err != nil {
 		return connection{err: errKeyFile}
 	}
-	open := finam.Open
-	if desktop && full {
-		open = finam.OpenForDiagnostics
+	r := authenticate(ctx, secret)
+	if r.err == nil {
+		names, err := readLabels(file)
+		r.labels, r.labelsFailed = names, err != nil
 	}
-	c, err := open(ctx, secret)
+	return r
+}
+
+func authenticate(ctx context.Context, secret string) connection {
+	c, err := finam.Open(ctx, secret)
 	if err != nil {
 		return connection{err: err}
 	}
@@ -94,22 +108,27 @@ func login(ctx context.Context, file string, full bool) connection {
 		c.Close()
 		return connection{err: err}
 	}
-	names, labelsErr := readLabels(file)
-	return connection{client: c, session: session, labels: names, labelsFailed: labelsErr != nil}
+	return connection{client: c, session: session}
 }
 
 var errKeyFile = errors.New("key file not readable")
 
-func (t *terminal) begin() {
-	t.logout()
+func (t *terminal) begin(secret string) {
+	t.closeSession()
 	ctx, cancel := context.WithCancel(context.Background())
 	ch := make(chan connection)
 	t.cancel, t.connect = cancel, ch
-	file := t.file
+	file, interactive, auth := t.file, t.model.Interactive, t.auth
 	go func() {
-		// On Windows, inspect the key once. A trading-capable key still
-		// requires explicit confirmation before reading any account.
-		result := login(ctx, file, desktop)
+		var result connection
+		switch {
+		case !interactive:
+			result = login(ctx, file)
+		case auth != nil:
+			result = auth(ctx, secret)
+		default:
+			result = authenticate(ctx, secret)
+		}
 		select {
 		case ch <- result:
 		case <-ctx.Done():
@@ -121,6 +140,12 @@ func (t *terminal) begin() {
 }
 
 func (t *terminal) logout() {
+	t.model.Keyboard.Clear()
+	t.closeSession()
+}
+
+func (t *terminal) closeSession() {
+	t.stopPairing()
 	t.stopPreviews()
 	if t.feed != nil {
 		t.feed.Close()
@@ -142,9 +167,10 @@ func (t *terminal) connected(r connection) {
 	m := &t.model
 	m.Busy = false
 	if r.err != nil {
+		if m.Page == app.PairPhone {
+			m.Page = app.Welcome
+		}
 		switch {
-		case errors.Is(r.err, finam.ErrReadOnlyRequired):
-			m.Error = "Нужен ключ с правом «Просмотр»."
 		case errors.Is(r.err, finam.ErrAccountDenied):
 			m.Error = "Для этого ключа нет доступных счетов."
 		case errors.Is(r.err, errKeyFile):
@@ -158,11 +184,14 @@ func (t *terminal) connected(r connection) {
 		}
 		return
 	}
+	m.Keyboard.Clear()
+	m.Error = ""
 	t.current = r
-	m.FullKey = !r.session.ReadOnly
 	m.LabelsFailed = r.labelsFailed
 	m.Accounts = r.labels.cards(r.session.AccountIDs)
-	if m.FullKey {
+	// Only a key loaded from a file uses the separate confirmation screen.
+	// Manual entry and phone pairing already require explicit submission.
+	if !m.Interactive && !r.session.ReadOnly {
 		m.ConfirmFull = true
 		return
 	}
@@ -177,9 +206,13 @@ func (t *terminal) frame(keys []window.Key) (*image.RGBA, bool) {
 		case app.Quit:
 			return nil, true
 		case app.Login:
-			t.begin()
+			t.begin(t.model.Keyboard.Secret())
+		case app.StartPairing:
+			t.startPairing(now)
+		case app.ApprovePairing:
+			t.approvePhone()
 		case app.Logout:
-			t.logout()
+			t.closeSession()
 		case app.ConfirmSession, app.UpdateAccounts:
 			t.showAccounts()
 		case app.OpenAccount:
@@ -197,6 +230,7 @@ func (t *terminal) frame(keys []window.Key) (*image.RGBA, bool) {
 			t.showAccounts()
 		}
 	}
+	t.pollPairing(now)
 	select {
 	case result := <-t.connect:
 		t.connected(result)

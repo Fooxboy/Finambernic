@@ -61,6 +61,9 @@ func TestSessionRefreshAndIsolation(t *testing.T) {
 	if !session.ReadOnly || len(session.Permissions) != 1 || session.Permissions[0].MIC != "MISX" || session.Permissions[0].DelayMinutes != 15 {
 		t.Fatal("missing account permissions")
 	}
+	if !session.CanView("account1") || session.CanTrade("account1") {
+		t.Fatal("incorrect view-only access")
+	}
 	session.AccountIDs[0] = "unlisted"
 	session.Permissions[0].DelayMinutes = 0
 	if _, err := c.GetAccount(ctx, "unlisted"); !errors.Is(err, ErrAccountDenied) {
@@ -69,7 +72,7 @@ func TestSessionRefreshAndIsolation(t *testing.T) {
 	if _, err := c.GetAccount(ctx, "account1"); err != nil {
 		t.Fatal(err)
 	}
-	credCtx, cancel, err := c.authorize(ctx, "account1", false)
+	credCtx, cancel, err := c.authorize(ctx, "account1", readRequest)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,15 +111,37 @@ func TestSessionRefreshAndIsolation(t *testing.T) {
 
 func TestSessionPermissionExpiryAndRedaction(t *testing.T) {
 	future := timestamppb.New(time.Now().Add(time.Hour))
-	t.Run("full key requires opt-in", func(t *testing.T) {
-		c := loginClient(t, &authTestServer{expires: future})
-		if _, err := c.Session(t.Context()); !errors.Is(err, ErrReadOnlyRequired) {
+	t.Run("full key opens and renews the session", func(t *testing.T) {
+		server := &authTestServer{expires: future}
+		c := loginClient(t, server)
+		for i := range 2 {
+			s, err := c.Session(t.Context())
+			if err != nil || s.ReadOnly || !s.CanView("account1") || !s.CanTrade("account1") || server.calls.Load() != int32(i+1) {
+				t.Fatalf("full key login %d: readonly=%t, err=%v", i, s.ReadOnly, err)
+			}
+			if _, err := c.GetAccount(t.Context(), "account1"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := c.GetAccount(t.Context(), "unlisted"); !errors.Is(err, ErrAccountDenied) {
+				t.Fatal("full key bypassed account restrictions")
+			}
+			c.access.session.ExpiresAt = time.Now().Add(time.Second)
+		}
+	})
+	t.Run("refresh reflects downgraded access", func(t *testing.T) {
+		server := &authTestServer{expires: future}
+		c := loginClient(t, server)
+		if err := c.CheckTradeAccess(t.Context(), "account1"); err != nil {
 			t.Fatal(err)
 		}
-		c.allowFullKey = true
-		s, err := c.Session(t.Context())
-		if err != nil || s.ReadOnly {
-			t.Fatal("full key incorrectly marked as read-only")
+		server.readOnly = true
+		c.access.session.ExpiresAt = time.Now().Add(time.Second)
+		if ctx, cancel, err := c.authorize(t.Context(), "account1", tradeRequest); !errors.Is(err, ErrTradingDenied) || ctx != nil || cancel != nil {
+			t.Fatal("issued trading credentials after key was downgraded")
+		}
+		current, err := c.Session(t.Context())
+		if err != nil || current.CanTrade("account1") || !current.CanView("account1") {
+			t.Fatal("renewal must drop trading rights without blocking access to data")
 		}
 	})
 	t.Run("expired", func(t *testing.T) {
@@ -145,9 +170,29 @@ func TestSessionPermissionExpiryAndRedaction(t *testing.T) {
 	})
 }
 
+func TestTradeAccessDoesNotGrantExtraAccounts(t *testing.T) {
+	for _, readOnly := range []bool{false, true} {
+		c := loginClient(t, &authTestServer{readOnly: readOnly, expires: timestamppb.New(time.Now().Add(time.Hour))})
+		for _, id := range []string{"", "unknown"} {
+			if err := c.CheckTradeAccess(t.Context(), id); !errors.Is(err, ErrAccountDenied) {
+				t.Fatal("missing or unavailable account must be rejected for either key")
+			}
+		}
+		err := c.CheckTradeAccess(t.Context(), "account1")
+		if readOnly && !errors.Is(err, ErrTradingDenied) || !readOnly && err != nil {
+			t.Fatalf("unexpected trade permission for readonly=%t: %v", readOnly, err)
+		}
+		if _, err := c.GetAccount(t.Context(), "account1"); err != nil {
+			t.Fatal("checking trading rights blocked reading")
+		}
+		if _, err := c.accessFor(t.Context(), "account1", 0); err == nil {
+			t.Fatal("unknown operation was authorized")
+		}
+	}
+}
+
 func TestRPCAllowlistRejectsUnlistedMethodsLocally(t *testing.T) {
 	c := loginClient(t, &authTestServer{expires: timestamppb.New(time.Now().Add(time.Hour))})
-	c.allowFullKey = true
 	if _, err := c.Session(t.Context()); err != nil {
 		t.Fatal(err)
 	}
