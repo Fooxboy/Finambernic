@@ -82,6 +82,58 @@ func (p *Renderer) logoutDialog(leave, interactive bool, problem string) {
 	p.footer("← →", "Выбор", p.key("Enter", "A"), "Подтвердить", p.key("Esc", "B"), "Отмена")
 }
 
+// Animate only placeholders visible on the current screen.
+func Animating(m *app.Model) bool {
+	if m.Help || m.ConfirmLogout {
+		return false
+	}
+	if m.Book.Mode != 0 {
+		return m.Book.Loading
+	}
+	if m.Ticket.Active() {
+		return m.Ticket.Loading()
+	}
+	if m.Busy {
+		return true
+	}
+	if m.Error != "" {
+		return false
+	}
+	switch m.Page {
+	case app.Accounts:
+		for _, card := range m.Accounts {
+			if card.Loading {
+				return true
+			}
+		}
+	case app.Holdings:
+		for i := m.Offset; i < min(m.Offset+app.PageSize, len(m.Portfolio.Rows)); i++ {
+			s := m.Portfolio.Rows[i].Position.Symbol
+			if _, ready := m.History[app.Series{Symbol: s, Period: "M5"}]; s != "" && !ready {
+				return true
+			}
+		}
+	case app.Instrument:
+		if s := m.Selected(); s != "" {
+			_, ready := m.History[app.Series{Symbol: s, Period: app.Periods[m.Period]}]
+			return !ready || !m.Enlarged && m.TradePricesLoading && showsTradeButtons(m.Portfolio.Rows[m.Index])
+		}
+	}
+	return false
+}
+
+func (p *Renderer) loadingDots(x, y, step int, accent color.RGBA) {
+	for i := range 3 {
+		// Two pulses per 16-frame cycle, spaced one quarter cycle apart.
+		wave := (1 + math.Cos(float64(step-2*i)*math.Pi/4)) / 2
+		brightness := 0.48 + 0.52*wave
+		tint := func(v uint8) uint8 { return uint8(float64(v) * brightness) }
+		c := color.RGBA{R: tint(accent.R), G: tint(accent.G), B: tint(accent.B), A: 255}
+		r := 3 + int(math.Round(wave))
+		p.round(x+(i-1)*13-r, y-r-int(math.Round(3*wave)), 2*r, 2*r, r, c)
+	}
+}
+
 // Indeterminate progress. The server does not report a percentage.
 func (p *Renderer) progress(x, y, width, step int) {
 	p.round(x, y, width, 6, 3, edge)
@@ -245,6 +297,9 @@ func (p *Renderer) head(m *app.Model, title string) {
 		status = "Обновляем " + strings.ToLower(sources(m.AccountRetrying, m.QuotesRetrying)) + "…"
 	case m.AccountPolling || m.QuotesPolling:
 		status = sources(m.AccountPolling, m.QuotesPolling) + " · раз в 15 с"
+	case m.AccountStreaming && m.QuotesStreaming:
+		status, tone = "Счёт и цены · поток", chartUp
+		stamp = "Счёт " + m.Updated.Format("15:04:05")
 	}
 	end := 605 - p.width(16, stamp)
 	if status == "" {
@@ -314,7 +369,7 @@ func (p *Renderer) help(m *app.Model) {
 		{"↑ ↓", "Выбор строки или периода графика"},
 		{"← →", "Листать портфель по четыре строки"},
 		{p.key("Enter", "A"), "Выбрать, открыть или увеличить график"},
-		{"X", "За день / с открытия позиции · вид графика"},
+		{"X", "За день / За всё время · на графике — смена вида"},
 		{p.key("Q / E", "L1 / R1"), "Переключить позиции и деньги"},
 		{p.key("R", "Y"), "Заново загрузить портфель и котировки"},
 		{p.key("O", "Select"), "Открыть список заявок"},
@@ -332,8 +387,8 @@ func (p *Renderer) help(m *app.Model) {
 		p.text(24, y, -17, gold, pair[0])
 		p.label(118, y, 17, 495, ink, pair[1])
 	}
-	p.text(24, 321, 16, muted, "Итог с открытия — прибыль или убыток по открытой позиции.")
-	p.text(24, 344, 16, muted, "В позициях могут учитываться неисполненные заявки.")
+	p.text(24, 321, 16, muted, "Доход учитывает только открытые позиции.")
+	p.text(24, 344, 16, muted, "«За всё время» — с начала каждой текущей позиции.")
 	if m.AccountReason != "" || m.QuotesReason != "" {
 		for i, s := range []struct {
 			name, reason string
@@ -360,9 +415,9 @@ func (p *Renderer) orderHelp() {
 	p.text(56, 35, -24, ink, "Как подать заявку")
 	for i, item := range [][2]string{
 		{p.key("Q / E", "L1 / R1"), "Выбрать тип заявки. Срок действия — день"},
-		{"↑ ↓", "Выбрать количество, условие или цену"},
+		{"↑ ↓", "Выбрать поле. При покупке ↑ от лотов ведёт к займу"},
 		{"← →", "Изменить значение или выбрать действие"},
-		{p.key("Enter", "A"), "Ввести по цифрам или применить ввод"},
+		{p.key("Enter", "A"), "Ввод по цифрам или смена режима займа"},
 		{"X", "Обновить данные и проверить заявку"},
 		{p.key("Esc", "B"), "Отменить ввод или вернуться назад"},
 	} {

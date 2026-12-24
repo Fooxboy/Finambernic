@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"strings"
 	"time"
 
@@ -12,6 +11,7 @@ import (
 	"github.com/Fooxboy/Finambernic/src/internal/domain"
 	"google.golang.org/genproto/googleapis/type/decimal"
 	"google.golang.org/genproto/googleapis/type/interval"
+	"google.golang.org/grpc"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -104,60 +104,51 @@ func (c *Client) SubscribeQuote(ctx context.Context, symbols []string, emit func
 		return err
 	}
 	defer cancel()
-	stream, err := c.market.SubscribeQuote(ctx, req)
-	if err != nil {
-		return rpcError("SubscribeQuote", err)
-	}
-	for {
-		res, err := stream.Recv()
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if errors.Is(err, io.EOF) {
-			return io.EOF
-		}
-		if err != nil {
-			return rpcError("SubscribeQuote", err)
-		}
-		if res == nil {
-			return errMarketResponse
-		}
-		if res.Error != nil {
-			return fmt.Errorf("SubscribeQuote: server stream error %d", res.Error.Code)
-		}
-		for _, raw := range res.Quote {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			s := raw.GetSymbol()
-			prev, ok := quotes[s]
-			if !ok {
+	return subscribe(ctx, c, "SubscribeQuote", wsRequest{Type: "QUOTES", Data: wsData{Symbols: req.Symbols}},
+		func() (grpc.ServerStreamingClient[md.SubscribeQuoteResponse], error) {
+			return c.market.SubscribeQuote(ctx, req)
+		}, func(res *md.SubscribeQuoteResponse) error {
+			if res == nil {
 				return errMarketResponse
 			}
-			// A subscription can begin with a delta. Never present that sparse
-			// message alone as a complete quote for a newly selected instrument.
-			if prev.Symbol == "" && !raw.IsDataSnapshot {
-				prev, err = c.LastQuote(ctx, s)
-				if err != nil {
+			if res.Error != nil {
+				return fmt.Errorf("SubscribeQuote: server stream error %d", res.Error.Code)
+			}
+			for _, raw := range res.Quote {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				s := raw.GetSymbol()
+				prev, ok := quotes[s]
+				if !ok {
+					return errMarketResponse
+				}
+				// A subscription can begin with a delta. Never present that sparse
+				// message alone as a complete quote for a newly selected instrument.
+				if prev.Symbol == "" && !raw.IsDataSnapshot {
+					var err error
+					prev, err = c.LastQuote(ctx, s)
+					if err != nil {
+						return err
+					}
+				}
+				next, err := mergeQuote(s, prev, raw)
+				if errors.Is(err, errStaleQuote) {
+					if quotes[s].Symbol != "" {
+						continue
+					}
+					// First delta predates LastQuote. Publish the newer baseline once.
+					next = prev
+				} else if err != nil {
+					return err
+				}
+				quotes[s] = next
+				if err := emit(next); err != nil {
 					return err
 				}
 			}
-			next, err := mergeQuote(s, prev, raw)
-			if errors.Is(err, errStaleQuote) {
-				if quotes[s].Symbol != "" {
-					continue
-				}
-				// First delta predates LastQuote. Publish the newer baseline once.
-				next = prev
-			} else if err != nil {
-				return err
-			}
-			quotes[s] = next
-			if err := emit(next); err != nil {
-				return err
-			}
-		}
-	}
+			return nil
+		})
 }
 
 // Decimal fields have presence in protobuf. Only omitted fields are retained

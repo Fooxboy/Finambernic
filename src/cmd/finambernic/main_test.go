@@ -174,7 +174,12 @@ func TestLiveViews(t *testing.T) {
 				}
 				return false
 			})
-			t.Log("visible portfolio and market data loaded, snapshot refresh (account / market):", m.AccountPolling, m.QuotesPolling)
+			t.Log("subscriptions receiving data (account / market):", m.AccountStreaming, m.QuotesStreaming)
+			t.Log("snapshot refresh (account / market):", m.AccountPolling, m.QuotesPolling)
+			for _, allTime := range []bool{false, true} {
+				income, currency := m.Portfolio.PositionResult(allTime)
+				t.Log("open positions, all time:", allTime, "income / share available:", income != nil, m.Portfolio.EquityShare(income, currency) != nil)
+			}
 			term.frame([]app.Key{app.Accept})
 			if m.Page != app.Instrument {
 				t.Fatal("instrument view not opened")

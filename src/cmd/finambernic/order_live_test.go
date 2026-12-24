@@ -88,7 +88,33 @@ func TestLiveOrderPreview(t *testing.T) {
 				t.Fatalf("opening draft: %s", m.Ticket.Message)
 			}
 			if side == app.Toggle {
-				term.frame([]app.Key{app.Right, app.Down, app.Right, app.Accept, app.Back})
+				if m.Ticket.UseMargin {
+					t.Fatal("borrowing enabled on entry")
+				}
+				cashMax, cashOK := m.Ticket.MaxLots()
+				if m.Ticket.MarginCash != nil {
+					term.frame([]app.Key{app.Up, app.Right})
+					marginMax, ok := m.Ticket.MaxLots()
+					if !m.Ticket.UseMargin || !ok || !cashOK {
+						t.Fatal("margin switch failed")
+					}
+					t.Log("margin estimate available, changes maximum:", marginMax != cashMax)
+					term.frame([]app.Key{app.Left})
+					if m.Ticket.UseMargin {
+						t.Fatal("could not disable borrowing")
+					}
+					if marginMax > 0 {
+						term.frame([]app.Key{app.Right})
+					}
+					term.frame([]app.Key{app.Down})
+				}
+				maximum, ok := m.Ticket.MaxLots()
+				if !ok || maximum < 1 {
+					t.Log("insufficient funds for a one-lot preview")
+					term.frame([]app.Key{app.Back})
+					continue
+				}
+				term.frame([]app.Key{app.Down, app.Accept, app.Back})
 			} else {
 				term.frame([]app.Key{app.Next})
 				if _, err := m.Ticket.Preview(); err != nil {
@@ -96,10 +122,10 @@ func TestLiveOrderPreview(t *testing.T) {
 					term.frame([]app.Key{app.Prev})
 				}
 			}
-			d := m.Ticket.Draft
+			d, margin := m.Ticket.Draft, m.Ticket.UseMargin
 			term.frame([]app.Key{app.Toggle})
 			await(func() bool { return !m.Ticket.Loading() })
-			if m.Ticket.Stage != app.ReviewOrder || m.Ticket.Draft != d {
+			if m.Ticket.Stage != app.ReviewOrder || m.Ticket.Draft != d || m.Ticket.UseMargin != margin {
 				t.Fatalf("review: %s", m.Ticket.Message)
 			}
 			e, err := m.Ticket.Preview()

@@ -114,8 +114,14 @@ func (p *Renderer) orderTicket(m *app.Model) {
 		move, action := "Шаг", "Цифры"
 		if t.CheckCondition {
 			move, action = "Выбор", "Сменить"
+		} else if t.CheckMargin {
+			move, action = "Выкл/вкл", "Смена"
 		}
-		p.footer("↑ ↓", "Поле", "← →", move, accept, action, "X", "Проверить", back, "Назад")
+		if t.CheckMargin && t.MarginCash == nil {
+			p.footer("↑ ↓", "Поле", accept, "Почему недоступно", "X", "Проверить", back, "Назад")
+		} else {
+			p.footer("↑ ↓", "Поле", "← →", move, accept, action, "X", "Проверить", back, "Назад")
+		}
 	}
 
 	label, note := "Сумма по лимиту", "Лимит покупки задаёт максимальную цену за штуку."
@@ -136,10 +142,20 @@ func (p *Renderer) orderTicket(m *app.Model) {
 	if err != nil {
 		total, accent = "—", muted
 	}
-	p.round(16, 317, 608, 62, 10, surface)
-	p.text(33, 343, -18, ink, label)
-	p.text(33, 365, 15, muted, "На день · без комиссии")
-	p.number(605, 358, -28, 382, true, accent, total)
+	if t.Draft.Side == order.Buy {
+		p.buyEstimate(t, label, total, accent)
+		if t.CheckMargin {
+			note = "Максимум рассчитан по своим средствам без комиссии."
+			if t.UseMargin {
+				note = "Максимум зависит от обеспечения и ставки риска по бумаге."
+			}
+		}
+	} else {
+		p.round(16, 317, 608, 62, 10, surface)
+		p.text(33, 343, -18, ink, label)
+		p.text(33, 365, 15, muted, "На день · без комиссии")
+		p.number(605, 358, -28, 382, true, accent, total)
+	}
 	c := muted
 	switch {
 	case t.Message != "":
@@ -167,10 +183,73 @@ func (p *Renderer) orderTicket(m *app.Model) {
 		if !stamp.IsZero() {
 			p.text(24, 425, 15, muted, "Котировка "+stamp.In(chartMSK).Format("02.01 15:04:05 МСК"))
 		}
-		if t.Cash != nil && t.Draft.Side == order.Buy {
-			p.number(616, 425, 15, 320, true, muted, "Свои средства "+orderAmount(t.Cash, t.Row.Asset.QuoteCurrency))
+		if t.Draft.Side == order.Buy {
+			p.right(616, 425, 15, muted, "Срок до конца дня")
 		}
 	}
+}
+
+func buyCapacity(t *app.Ticket) (maximum, funds string) {
+	maximum = "Макс. —"
+	if n, ok := t.MaxLots(); ok {
+		maximum = "Макс. ≈ " + orderLots(n)
+	}
+	label, amount := "Свои средства", t.Cash
+	if t.UseMargin {
+		label, amount = "Под обеспечение", t.MarginCash
+	}
+	return maximum, label + "  " + orderAmount(amount, t.Row.Asset.QuoteCurrency)
+}
+
+func borrowEstimate(t *app.Ticket) string {
+	amount := t.Borrowed()
+	if amount == nil {
+		return "Нет оценки займа"
+	}
+	return "Заём ≈ " + orderAmount(amount, t.Row.Asset.QuoteCurrency)
+}
+
+func (p *Renderer) buyEstimate(t *app.Ticket, label, total string, accent color.RGBA) {
+	maximum, funds := buyCapacity(t)
+	p.round(16, 322, 608, 62, 10, surface)
+	p.text(32, 347, -17, ink, label)
+	p.text(44+p.width(-17, label), 347, 15, muted, "без комиссии")
+	p.number(605, 347, -23, 308, true, accent, total)
+	p.number(32, 373, -16, 241, false, ink, maximum)
+	p.number(605, 373, 16, 320, true, muted, funds)
+}
+
+func marginMode(t *app.Ticket) string {
+	switch {
+	case t.UseMargin:
+		return "Вкл."
+	case t.MarginCash == nil && t.Stage != app.ReviewOrder:
+		return "Недоступны"
+	default:
+		return "Выкл."
+	}
+}
+
+func (p *Renderer) marginField(t *app.Ticket, y, h int) {
+	p.selection(y, h, t.CheckMargin)
+	cy := y + h/2
+	title, status, track := ink, muted, rgb(0x51566a)
+	if t.CheckMargin {
+		title = gold
+	}
+	x := 570
+	if t.UseMargin {
+		x, track, status = 594, gold, gold
+	} else if t.MarginCash == nil {
+		track = edge
+	}
+	p.text(33, cy+6, -17, title, "Заёмные средства")
+	if t.UseMargin {
+		p.number(225, cy+6, 16, 255, false, ink, borrowEstimate(t))
+	}
+	p.right(548, cy+6, -16, status, marginMode(t))
+	p.round(560, cy-10, 44, 20, 10, track)
+	p.round(x-7, cy-7, 14, 14, 7, ink)
 }
 
 // Wrap a local validation message before resorting to truncation.
@@ -257,6 +336,17 @@ func (p *Renderer) orderFields(t *app.Ticket, e order.Estimate) {
 			h, gap = 34, 3
 		}
 	}
+	// Buy forms reserve a focusable row for the borrowing limit. Even the
+	// five-field stop-limit stays visible above the shared estimate.
+	if d.Side == order.Buy {
+		y, h, gap = 164, 48, 4
+		switch d.Kind {
+		case order.Stop:
+			h = 35
+		case order.StopLimit:
+			h, gap = 28, 3
+		}
+	}
 	field := func(title, caption, value string, focused bool) {
 		p.selection(y, h, focused)
 		fg := ink
@@ -287,13 +377,13 @@ func (p *Renderer) orderFields(t *app.Ticket, e order.Estimate) {
 	}
 	size := orderCount(t.Row.Params.TradeLotSize, "шт.") + " в лоте"
 	if e.Units > 0 {
-		if d.Kind.HasStop() {
+		if d.Kind.HasStop() || d.Side == order.Buy {
 			size = orderCount(e.Units, "шт.")
 		} else {
 			size = orderCount(e.Units, "шт.") + "  ·  " + size
 		}
 	}
-	field("Количество", size, orderLots(d.Lots), !t.CheckPrice && !t.CheckStop && !t.CheckCondition)
+	field("Количество", size, orderLots(d.Lots), !t.CheckPrice && !t.CheckStop && !t.CheckCondition && !t.CheckMargin)
 	currency := t.Row.Asset.QuoteCurrency
 	if d.Kind.HasStop() {
 		step, _ := order.Step(t.Row, d.StopPrice)
@@ -309,6 +399,9 @@ func (p *Renderer) orderFields(t *app.Ticket, e order.Estimate) {
 			side = "Лучший спрос"
 		}
 		field("Ориентир за штуку", side, orderAmount(&e.Price, currency), false)
+	}
+	if d.Side == order.Buy {
+		p.marginField(t, y, h)
 	}
 }
 
@@ -347,9 +440,14 @@ func (p *Renderer) orderDigits(t *app.Ticket, e order.Estimate) {
 		p.text(x+(width-p.width(-27, string(digit)))/2, 219, -27, fg, string(digit))
 		x += width
 	}
-	p.text(33, 278, 16, muted, p.key("Q / E", "L1 / R1")+"  ·  На три разряда")
+	y := 278
+	if t.Draft.Side == order.Buy && t.UseMargin {
+		y = 264
+		p.number(605, 292, -16, 572, true, gold, borrowEstimate(t))
+	}
+	p.text(33, y, 16, muted, p.key("Q / E", "L1 / R1")+"  ·  На три разряда")
 	if e.Units > 0 {
-		p.number(605, 278, -18, 295, true, ink, orderCount(e.Units, "шт."))
+		p.number(605, y, -18, 295, true, ink, orderCount(e.Units, "шт."))
 	}
 }
 
@@ -368,7 +466,7 @@ func (p *Renderer) orderReview(m *app.Model, e order.Estimate, accent color.RGBA
 	if d.Kind.HasStop() {
 		pairs = append(pairs, [2]string{"Активация", orderTrigger(d.Condition) + "  ·  " + orderAmount(&d.StopPrice, currency)})
 	}
-	note := "Сверьте счёт и параметры. Комиссия неизвестна."
+	note := "Проверьте счёт, количество и цену."
 	if d.Kind.HasLimit() {
 		title := "Максимум за штуку"
 		if d.Side == order.Sell {
@@ -385,7 +483,10 @@ func (p *Renderer) orderReview(m *app.Model, e order.Estimate, accent color.RGBA
 			pairs = append(pairs, [2]string{"После активации", "По рынку"})
 		}
 		amount = "≈ " + amount
-		note = "Цена исполнения может отличаться. Возможен заём."
+		note = "Цена исполнения может отличаться от расчётной."
+	}
+	if d.Side == order.Buy {
+		pairs = append(pairs, [2]string{"Заёмные средства", marginMode(t) + "  ·  " + borrowEstimate(t)})
 	}
 	pairs = append(pairs, [2]string{"Сумма без комиссии", amount})
 	p.round(16, 151, 608, 159, 10, surface)
@@ -398,6 +499,8 @@ func (p *Renderer) orderReview(m *app.Model, e order.Estimate, accent color.RGBA
 		fg := ink
 		if i == len(pairs)-1 {
 			fg = accent
+		} else if i == len(pairs)-2 && t.UseMargin && d.Side == order.Buy {
+			fg = gold
 		}
 		p.text(33, y+h/2+7, 17, muted, pair[0])
 		p.number(605, y+h/2+7, -18, 369, true, fg, pair[1])
@@ -407,7 +510,16 @@ func (p *Renderer) orderReview(m *app.Model, e order.Estimate, accent color.RGBA
 	} else if warning := t.Warning(); warning != "" && d.Kind.HasLimit() {
 		note = warning
 	}
-	p.orderHint(334, 16, gold, note)
+	if d.Side == order.Buy {
+		risk := "Даже при «Выкл.» из-за цены или комиссии возможен заём."
+		if t.UseMargin {
+			risk = "Размер займа может измениться из-за цены и комиссии."
+		}
+		p.label(24, 332, 16, 592, gold, note)
+		p.text(24, 354, 16, muted, risk)
+	} else {
+		p.orderHint(334, 16, gold, note)
+	}
 	p.orderConfirm(m.Hold, "Править", "Отправить", accent)
 }
 

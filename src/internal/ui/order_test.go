@@ -76,18 +76,19 @@ func TestOrderScreens(t *testing.T) {
 		}
 		*v = app.Ticket{Stage: app.LoadingOrder, Draft: order.Draft{Symbol: symbol, Side: order.Buy}}
 		render("loading")
-		v.SetSnapshot(row, new(domain.Decimal("25000")), now)
+		funds := order.Funds{Cash: new(domain.Decimal("25000"))}
+		v.SetSnapshot(row, funds, now)
 		if v.Stage != app.EditOrder {
 			t.Fatal(v.Message)
 		}
 		v.Draft.Lots = 2
 		render("buy")
-		if p.img.RGBAAt(16, 190) != gold || p.img.RGBAAt(16, 271) == gold {
+		if p.img.RGBAAt(16, 190) != gold || p.img.RGBAAt(16, 237) == gold {
 			t.Fatal("expected quantity field focus")
 		}
 		v.CheckPrice = true
 		render("price")
-		if p.img.RGBAAt(16, 190) == gold || p.img.RGBAAt(16, 271) != gold {
+		if p.img.RGBAAt(16, 190) == gold || p.img.RGBAAt(16, 237) != gold {
 			t.Fatal("expected price field focus")
 		}
 		v.Digits, err = app.NewDigits(v.Draft.LimitPrice, int(row.Asset.Decimals))
@@ -97,7 +98,7 @@ func TestOrderScreens(t *testing.T) {
 		v.Stage = app.EditDigits
 		render("digits")
 		v.Stage = app.CheckingOrder
-		v.SetSnapshot(row, new(domain.Decimal("25000")), now)
+		v.SetSnapshot(row, funds, now)
 		if v.Stage != app.ReviewOrder {
 			t.Fatal(v.Message)
 		}
@@ -111,6 +112,7 @@ func TestOrderScreens(t *testing.T) {
 			t.Fatal("buy confirmation does not show the hold progress")
 		}
 		m.Hold = app.Hold{}
+		testMarginScreens(t, p, m)
 		v.Draft = order.Draft{Symbol: symbol, Side: order.Sell, Kind: order.Market, Lots: 3}
 		v.CheckPrice = false
 		v.Stage = app.EditOrder
@@ -158,4 +160,91 @@ func TestOrderScreens(t *testing.T) {
 		m.Accounts[0].Alias = "Счёт с длинным названием для проверки"
 		render("wide")
 	}
+}
+
+func testMarginScreens(t *testing.T, p *Renderer, m app.Model) {
+	t.Helper()
+	v := &m.Ticket
+	render := func(name string) {
+		t.Helper()
+		tradeFrame(t, p, &m, "order-"+name)
+	}
+	m.Handle(app.Back)
+	m.Handle(app.Down)
+	if !v.CheckMargin || marginMode(v) != "Недоступны" {
+		t.Fatal("unknown margin limit must not appear usable")
+	}
+	render("margin-unavailable")
+	m.Handle(app.Accept)
+	if v.Message == "" || v.UseMargin {
+		t.Fatal("missing margin parameters must explain why borrowing cannot be enabled")
+	}
+	render("margin-error")
+	v.Message = ""
+	v.MarginCash = new(domain.Decimal("48000"))
+	v.Row.Params.LongRiskRate = new(domain.Decimal("30"))
+	v.Row.Params.LongInitialMargin = &domain.Money{Currency: "RUB", Units: 97, Nanos: 350000000}
+	v.Row.Params.Longable = &domain.TradeAvailability{Status: "AVAILABLE"}
+	if maximum, funds := buyCapacity(v); maximum != "Макс. ≈ 77 лотов" || funds != "Свои средства  25 000,00 ₽" || marginMode(v) != "Выкл." {
+		t.Fatalf("unexpected own funds: %q, %q, %q", maximum, funds, marginMode(v))
+	}
+	render("margin-off")
+	if p.img.RGBAAt(16, 290) != gold || p.img.RGBAAt(16, 190) == gold || p.img.RGBAAt(570, 292) != ink {
+		t.Fatal("expected a single focused, off switch")
+	}
+	m.Handle(app.Right)
+	v.Draft.Lots = 100
+	render("margin-on")
+	if maximum, funds := buyCapacity(v); maximum != "Макс. ≈ 493 лота" || funds != "Под обеспечение  48 000,00 ₽" || marginMode(v) != "Вкл." {
+		t.Fatalf("unexpected buying power: %q, %q, %q", maximum, funds, marginMode(v))
+	}
+	if p.img.RGBAAt(594, 292) != ink || p.img.RGBAAt(570, 292) != gold || borrowEstimate(v) != "Заём ≈ 7 450,00 ₽" {
+		t.Fatal("enabled switch or expected borrowing does not match the ticket")
+	}
+	review := func() {
+		t.Helper()
+		if m.Handle(app.Toggle) != app.FetchOrder {
+			t.Fatal("expected a fresh check")
+		}
+		v.SetSnapshot(v.Row, v.Funds, v.CheckedAt)
+		if v.Stage != app.ReviewOrder || !v.UseMargin {
+			t.Fatalf("missing margin review: %q", v.Message)
+		}
+	}
+	review()
+	render("margin-review")
+	m.Handle(app.Back)
+	m.Handle(app.Up)
+	m.Handle(app.Accept)
+	if v.Stage != app.EditDigits || !v.CheckPrice {
+		t.Fatal("expected limit editor above the margin switch")
+	}
+	digits, err := app.NewDigits("40", int(v.Row.Asset.Decimals))
+	if err != nil {
+		t.Fatal(err)
+	}
+	v.Digits = digits
+	render("margin-digits")
+	if maximum, _ := buyCapacity(v); maximum != "Макс. ≈ 400 лотов" || borrowEstimate(v) != "Заём ≈ 15 000,00 ₽" {
+		t.Fatalf("digit edits not reflected: %q, %q", maximum, borrowEstimate(v))
+	}
+	m.Handle(app.Back)
+	m.Handle(app.Down)
+	v.Draft.Kind, v.Draft.LimitPrice = order.Market, ""
+	render("margin-market")
+	v.Draft.Kind, v.Draft.StopPrice, v.Draft.Condition = order.Stop, "33", order.LastUp
+	render("margin-stop")
+	v.Draft.Kind, v.Draft.LimitPrice = order.StopLimit, "33.16"
+	render("margin-stop-limit")
+	if p.img.RGBAAt(16, 300) != gold {
+		t.Fatal("expected switch at end of stop-limit fields")
+	}
+	review()
+	render("margin-stop-review")
+	m.Handle(app.Back)
+	m.Handle(app.Left)
+	if v.UseMargin || v.Warning() == "" {
+		t.Fatal("returning to own funds must flag an order over the estimate")
+	}
+	render("margin-exceeded")
 }

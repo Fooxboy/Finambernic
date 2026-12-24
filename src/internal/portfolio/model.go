@@ -17,8 +17,35 @@ type Instrument struct {
 
 type Portfolio struct {
 	Equity, UnrealizedProfit *domain.Decimal
+	AvailableCash            *domain.Decimal // MC free collateral, including margin
+	Currency                 string
 	Cash                     []domain.Money
 	Rows                     []Row
+}
+
+// PositionResult covers the open portfolio, not the history of the account.
+// GetAccount gives an aggregate unrealized_profit but only per-position
+// daily_pnl. Never present a partial or mixed-currency sum as today's result.
+func (p Portfolio) PositionResult(allTime bool) (*domain.Decimal, string) {
+	if allTime {
+		return p.UnrealizedProfit, p.Currency
+	}
+	if len(p.Rows) == 0 {
+		return nil, ""
+	}
+	sum := new(big.Rat)
+	currency := p.Rows[0].Currency
+	for _, row := range p.Rows {
+		if currency == "" || row.Currency != currency {
+			return nil, ""
+		}
+		change := Rational(row.Position.DailyPnL)
+		if change == nil {
+			return nil, ""
+		}
+		sum.Add(sum, change)
+	}
+	return ExactDecimal(sum), currency
 }
 
 type Row struct {
@@ -42,6 +69,9 @@ func Build(account domain.Account, instruments map[string]Instrument) Portfolio 
 		Equity: account.Equity, UnrealizedProfit: account.UnrealizedProfit,
 		Cash: slices.Clone(account.Cash),
 		Rows: make([]Row, len(account.Positions)),
+	}
+	if account.Portfolio != nil && account.Portfolio.Kind == "MC" {
+		out.Currency, out.AvailableCash = "RUB", account.Portfolio.AvailableCash
 	}
 	for i, position := range account.Positions {
 		out.Rows[i] = buildRow(account.ID, position, instruments[position.Symbol])

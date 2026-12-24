@@ -182,7 +182,7 @@ func (t *terminal) confirmTrade(action app.Effect) {
 			return
 		}
 		if expired(ticket.CheckedAt, time.Now()) {
-			m.Ticket.Stage, m.Ticket.Message = app.EditOrder, "Проверка устарела. Нажмите X для новой проверки."
+			m.Ticket.ReturnToEdit("Проверка устарела. Нажмите X для новой проверки.")
 			return
 		}
 		*b = app.Book{Mode: app.Placing, Current: order.State{Symbol: ticket.Draft.Symbol}}
@@ -238,7 +238,7 @@ func (t *terminal) applyBook(r bookReply, now time.Time) {
 			if b.Mode == app.Placing {
 				*b = app.Book{}
 				if m.Ticket.Stage == app.ReviewOrder {
-					m.Ticket.Stage, m.Ticket.Message = app.EditOrder, r.message
+					m.Ticket.ReturnToEdit(r.message)
 				} else {
 					*b = app.Book{Mode: app.OrderList, Message: r.message}
 				}

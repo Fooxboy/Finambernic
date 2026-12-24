@@ -236,6 +236,33 @@ func TestFeedVisibleSymbolsAndHistory(t *testing.T) {
 	})
 }
 
+func TestTradePricesWaitForSelectedSymbolOnly(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := fixture("first", "a", "b")
+		m := app.Model{Page: app.Holdings}
+		f := Start(t.Context(), s, "first", once)
+		defer f.Close()
+		poll(f, &m)
+		m.Handle(app.Accept)
+		settle(f, &m)
+		q := receive(t, s.quotes)
+		q.in <- domain.Quote{Symbol: "b", Last: new(domain.Decimal("11"))}
+		poll(f, &m)
+		if !m.TradePricesLoading {
+			t.Fatal("a different instrument must not clear the loading indicator")
+		}
+		time.Sleep(13 * time.Second)
+		if !f.Poll(&m, time.Now()) || m.TradePricesLoading {
+			t.Fatal("silent instrument must stop animating and repaint")
+		}
+		q.in <- domain.Quote{Symbol: "a", Ask: new(domain.Decimal("10"))}
+		poll(f, &m)
+		if m.TradePricesLoading || m.Portfolio.Rows[0].Quote.Ask == nil {
+			t.Fatal("late one-sided price was not shown")
+		}
+	})
+}
+
 func TestFeedSubscriptionInterruptionAndRecovery(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := fixture("first", "a")
@@ -251,10 +278,18 @@ func TestFeedSubscriptionInterruptionAndRecovery(t *testing.T) {
 		defer f.Close()
 		poll(f, &m)
 		settle(f, &m)
+		if m.AccountStreaming || m.QuotesStreaming {
+			t.Fatal("opening a subscription does not guarantee streaming data")
+		}
+		m.Handle(app.Accept)
+		poll(f, &m)
+		if !m.TradePricesLoading {
+			t.Fatal("expected loading state before the first response")
+		}
 		close(receive(t, s.accounts).in)
 		close(receive(t, s.quotes).in)
 		poll(f, &m)
-		if !m.AccountOffline || !m.QuotesOffline || m.Selected() != "a" || m.Portfolio.Rows[0].Quote.Last != nil {
+		if !m.AccountOffline || !m.QuotesOffline || m.TradePricesLoading || m.Selected() != "a" || m.Portfolio.Rows[0].Quote.Last != nil {
 			t.Fatal("expected stale account and quotes while awaiting replacement snapshots")
 		}
 		account := receive(t, s.accounts)
@@ -262,7 +297,7 @@ func TestFeedSubscriptionInterruptionAndRecovery(t *testing.T) {
 		account.in <- s.account
 		quotes.in <- domain.Quote{Symbol: "a", Timestamp: time.Now(), Last: new(domain.Decimal("11"))}
 		poll(f, &m)
-		if m.AccountOffline || m.QuotesOffline || m.Portfolio.Rows[0].Quote.Last == nil {
+		if m.AccountOffline || m.QuotesOffline || !m.AccountStreaming || !m.QuotesStreaming || m.Portfolio.Rows[0].Quote.Last == nil {
 			t.Fatal("fresh snapshots did not restore streams")
 		}
 		quotes.in <- domain.Quote{Symbol: "a", Timestamp: time.Now().Add(-time.Hour), Last: new(domain.Decimal("9"))}
@@ -273,7 +308,7 @@ func TestFeedSubscriptionInterruptionAndRecovery(t *testing.T) {
 		account.in <- domain.Account{ID: "other"}
 		close(quotes.in)
 		poll(f, &m)
-		if !m.AccountOffline || !m.QuotesOffline || m.Selected() != "a" {
+		if !m.AccountOffline || !m.QuotesOffline || m.AccountStreaming || m.QuotesStreaming || m.Selected() != "a" {
 			t.Fatal("wrong-account event or exhausted retry budget not handled")
 		}
 	})
@@ -339,7 +374,7 @@ func TestPollingStopsOnlyAfterFreshSubscriptionData(t *testing.T) {
 		}
 		time.Sleep(time.Second)
 		poll(f, &m)
-		if m.AccountOffline || m.QuotesOffline || !m.AccountPolling || !m.QuotesPolling {
+		if m.AccountOffline || m.QuotesOffline || !m.AccountPolling || !m.QuotesPolling || m.AccountStreaming || m.QuotesStreaming {
 			t.Fatal("missing polling indicator")
 		}
 		if m.Portfolio.Equity == nil || *m.Portfolio.Equity != "17.00" || !slices.Equal(s.reads, []string{"a", "b", "c", "d"}) {
@@ -357,14 +392,19 @@ func TestPollingStopsOnlyAfterFreshSubscriptionData(t *testing.T) {
 		}
 		account.in <- s.account
 		poll(f, &m)
-		if m.AccountPolling || m.AccountRetrying || m.QuotesRetrying || m.AccountReason != "" || !m.QuotesPolling || m.QuotesReason == "" {
+		if !m.AccountStreaming || m.QuotesStreaming || m.AccountPolling || m.AccountRetrying || m.QuotesRetrying || m.AccountReason != "" || !m.QuotesPolling || m.QuotesReason == "" {
 			t.Fatal("account recovery changed unrelated quote state")
+		}
+		quotes.in <- domain.Quote{Symbol: "a", Timestamp: time.Now().Add(-time.Hour), Last: new(domain.Decimal("9"))}
+		poll(f, &m)
+		if m.QuotesPolling || !m.QuotesStreaming || *m.Portfolio.Rows[0].Quote.Last != "12" {
+			t.Fatal("older subscription snapshot must clear polling without rolling back price")
 		}
 		quotes.in <- domain.Quote{Symbol: "a", Timestamp: time.Now(), Last: new(domain.Decimal("20"))}
 		poll(f, &m)
 		time.Sleep(45 * time.Second)
 		poll(f, &m)
-		if m.QuotesPolling || m.QuotesReason != "" || s.accountCalls != 3 || len(s.reads) != 8 {
+		if !m.QuotesStreaming || m.QuotesPolling || m.QuotesReason != "" || s.accountCalls != 3 || len(s.reads) != 8 {
 			t.Fatal("polling persisted after valid updates")
 		}
 		if *m.Portfolio.Rows[0].Quote.Last != "20" || m.Portfolio.Rows[1].Quote.Last != nil {

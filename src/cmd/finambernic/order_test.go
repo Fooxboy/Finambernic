@@ -57,7 +57,7 @@ func TestOrderSnapshot(t *testing.T) {
 	s := sampleOrderSource()
 	read := func(s testOrderSource) orderSnapshot { return orderData(t.Context(), &s, "first", "S@X") }
 	ok := read(s)
-	if ok.message != "" || ok.cash == nil || *ok.cash != "1100" || ok.row.Params.AccountID != "first" || *ok.row.Lots != "10" {
+	if ok.message != "" || ok.funds.Cash == nil || *ok.funds.Cash != "1100" || ok.row.Params.AccountID != "first" || *ok.row.Lots != "10" {
 		t.Fatal("wrong currency, account or instrument")
 	}
 	for _, tc := range []struct {

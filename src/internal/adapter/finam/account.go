@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"strings"
 	"time"
 
@@ -12,6 +11,7 @@ import (
 	"github.com/Fooxboy/Finambernic/src/internal/domain"
 	"google.golang.org/genproto/googleapis/type/decimal"
 	"google.golang.org/genproto/googleapis/type/money"
+	"google.golang.org/grpc"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -44,29 +44,16 @@ func (c *Client) SubscribeAccount(ctx context.Context, accountID string, emit fu
 	}
 	defer cancel()
 
-	stream, err := c.accounts.SubscribeAccount(ctx, &accounts.GetAccountRequest{AccountId: accountID})
-	if err != nil {
-		return rpcError("SubscribeAccount", err)
-	}
-	for {
-		resp, err := stream.Recv()
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if errors.Is(err, io.EOF) {
-			return io.EOF
-		}
-		if err != nil {
-			return rpcError("SubscribeAccount", err)
-		}
-		snapshot, err := mapAccount(resp, accountID)
-		if err != nil {
-			return err
-		}
-		if err := emit(snapshot); err != nil {
-			return err
-		}
-	}
+	return subscribe(ctx, c, "SubscribeAccount", wsRequest{Type: "ACCOUNT", Data: wsData{AccountID: accountID}},
+		func() (grpc.ServerStreamingClient[accounts.GetAccountResponse], error) {
+			return c.accounts.SubscribeAccount(ctx, &accounts.GetAccountRequest{AccountId: accountID})
+		}, func(resp *accounts.GetAccountResponse) error {
+			snapshot, err := mapAccount(resp, accountID)
+			if err != nil {
+				return err
+			}
+			return emit(snapshot)
+		})
 }
 
 func mapMoney(v *money.Money) (*domain.Money, error) {

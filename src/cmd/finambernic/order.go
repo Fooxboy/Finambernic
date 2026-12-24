@@ -8,6 +8,7 @@ import (
 
 	"github.com/Fooxboy/Finambernic/src/internal/adapter/finam"
 	"github.com/Fooxboy/Finambernic/src/internal/domain"
+	"github.com/Fooxboy/Finambernic/src/internal/order"
 	"github.com/Fooxboy/Finambernic/src/internal/portfolio"
 )
 
@@ -23,7 +24,7 @@ type orderSource interface {
 
 type orderSnapshot struct {
 	row     portfolio.Row
-	cash    *domain.Decimal
+	funds   order.Funds
 	message string
 	denied  bool
 }
@@ -73,14 +74,7 @@ func orderData(ctx context.Context, src orderSource, account, symbol string) ord
 		}
 		a.Positions = []domain.Position{p}
 		row := portfolio.Build(a, map[string]portfolio.Instrument{symbol: item}).Rows[0]
-		var cash *domain.Decimal
-		for _, v := range a.Cash {
-			if v.Currency == row.Asset.QuoteCurrency {
-				cash = portfolio.CashAmount(v)
-				break
-			}
-		}
-		return orderSnapshot{row: row, cash: cash}
+		return orderSnapshot{row: row, funds: order.FundsFor(a, row)}
 	}
 	return orderSnapshot{message: "В обновлённом портфеле этой позиции нет."}
 }
@@ -136,7 +130,7 @@ func (t *terminal) pollOrder(now time.Time) {
 		} else if r.message != "" {
 			m.Ticket.LoadFailed(r.message)
 		} else {
-			m.Ticket.SetSnapshot(r.row, r.cash, now)
+			m.Ticket.SetSnapshot(r.row, r.funds, now)
 		}
 		t.dirty = true
 	default:

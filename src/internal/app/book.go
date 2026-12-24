@@ -163,7 +163,7 @@ func (m *Model) reviewInput(k Key, now time.Time) Effect {
 			m.Book.Mode = OrderDetail
 			return FetchBook
 		}
-		m.Ticket.Stage = EditOrder
+		m.Ticket.ReturnToEdit("")
 	default:
 		*h = Hold{}
 	}

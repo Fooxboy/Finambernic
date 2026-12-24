@@ -29,7 +29,7 @@ func TestDraftFlow(t *testing.T) {
 	if !f.Loading() || f.Draft.Side != order.Buy {
 		t.Fatal("not loading buy")
 	}
-	f.SetSnapshot(row, new(domain.Decimal("500")), time.Unix(401, 0))
+	f.SetSnapshot(row, order.Funds{Cash: new(domain.Decimal("500"))}, time.Unix(401, 0))
 	if f.Stage != EditOrder || f.Draft.Lots != 1 || f.Warning() != "" {
 		t.Fatal("invalid default ticket")
 	}
@@ -65,7 +65,7 @@ func TestDraftFlow(t *testing.T) {
 	}
 	original := f.Draft
 	press(t, &m, Toggle, FetchOrder, Instrument)
-	f.SetSnapshot(row, new(domain.Decimal("1000")), time.Unix(405, 0))
+	f.SetSnapshot(row, order.Funds{Cash: new(domain.Decimal("1000"))}, time.Unix(405, 0))
 	if f.Stage != ReviewOrder || f.Draft != original {
 		t.Fatal("invalid review")
 	}
@@ -92,7 +92,7 @@ func TestDraftAccountAndInstrument(t *testing.T) {
 	row := m.Portfolio.Rows[0]
 	press(t, &m, ActionY, FetchOrder, Instrument)
 	f := &m.Ticket
-	f.SetSnapshot(row, nil, time.Now())
+	f.SetSnapshot(row, order.Funds{}, time.Now())
 	if f.Draft.Side != order.Sell || f.Draft.LimitPrice != "42.15" {
 		t.Fatal("sell must use bid")
 	}
@@ -110,7 +110,7 @@ func TestDraftAccountAndInstrument(t *testing.T) {
 	}
 	press(t, &m, Toggle, FetchOrder, Instrument)
 	row.Params.AccountID = "two"
-	f.SetSnapshot(row, nil, time.Now())
+	f.SetSnapshot(row, order.Funds{}, time.Now())
 	if f.Stage != OrderBlocked || f.Message == "" {
 		t.Fatal("account changed while reviewing")
 	}
@@ -126,16 +126,16 @@ func TestDraftCancellationAndChangedLot(t *testing.T) {
 	row := m.Portfolio.Rows[0]
 	press(t, &m, Toggle, FetchOrder, Instrument)
 	f := &m.Ticket
-	f.SetSnapshot(row, nil, time.Now())
+	f.SetSnapshot(row, order.Funds{}, time.Now())
 	press(t, &m, Toggle, FetchOrder, Instrument)
 	press(t, &m, Back, None, Instrument)
-	f.SetSnapshot(row, nil, time.Now())
+	f.SetSnapshot(row, order.Funds{}, time.Now())
 	if f.Stage != EditOrder {
 		t.Fatal("late review")
 	}
 	press(t, &m, Toggle, FetchOrder, Instrument)
 	row.Params.TradeLotSize = 100
-	f.SetSnapshot(row, nil, time.Now())
+	f.SetSnapshot(row, order.Funds{}, time.Now())
 	if f.Stage != OrderBlocked {
 		t.Fatal("lot silently changed")
 	}
@@ -144,5 +144,94 @@ func TestDraftCancellationAndChangedLot(t *testing.T) {
 	press(t, &m, Back, None, Instrument)
 	if f.Active() {
 		t.Fatal("loading not canceled")
+	}
+}
+
+func TestMarginSelectionAndUpdates(t *testing.T) {
+	m := ticketModel()
+	row := m.Portfolio.Rows[0]
+	row.Params.Longable = &domain.TradeAvailability{Status: "AVAILABLE"}
+	row.Params.LongRiskRate = new(domain.Decimal("50"))
+	row.Params.LongInitialMargin = &domain.Money{Currency: "RUB", Units: 211}
+	a := domain.Account{ID: "one", Cash: []domain.Money{{Currency: "RUB", Units: 500}},
+		Portfolio: &domain.Portfolio{Kind: "MC", AvailableCash: new(domain.Decimal("900"))}}
+	f := &m.Ticket
+	check := func(margin bool, lots int64) {
+		t.Helper()
+		if n, ok := f.MaxLots(); !ok || n != lots || f.UseMargin != margin {
+			t.Fatalf("got max %d (%v), useMargin %t, want %d (%t)", n, ok, f.UseMargin, lots, margin)
+		}
+	}
+	press(t, &m, Toggle, FetchOrder, Instrument)
+	f.SetSnapshot(row, order.FundsFor(a, row), time.Now())
+	check(false, 1)
+	press(t, &m, Right, None, Instrument)
+	press(t, &m, Up, None, Instrument)
+	press(t, &m, Right, None, Instrument)
+	press(t, &m, Right, None, Instrument)
+	check(true, 4)
+	if amount := f.Borrowed(); amount == nil || *amount != "344" {
+		t.Fatal("wrong additional loan")
+	}
+	press(t, &m, Next, None, Instrument)
+	if f.CheckMargin || f.Draft.Lots != 2 || f.Draft.Kind != order.Market {
+		t.Fatal("changing kind must only reset focus")
+	}
+	q := row.Quote
+	q.Timestamp, q.Ask = q.Timestamp.Add(time.Second), new(domain.Decimal("50"))
+	f.updateQuote(q)
+	check(true, 3)
+	f.UpdateFunds(domain.Account{ID: "two"})
+	check(true, 3)
+	a.Portfolio.AvailableCash = new(domain.Decimal("500"))
+	f.UpdateFunds(a)
+	check(true, 2)
+	press(t, &m, Toggle, FetchOrder, Instrument)
+	row.Quote = q
+	f.SetSnapshot(row, order.FundsFor(a, row), time.Now())
+	if f.Stage != ReviewOrder {
+		t.Fatal(f.Message)
+	}
+	a.Portfolio = nil
+	f.UpdateFunds(a)
+	check(true, 2)
+	press(t, &m, Back, None, Instrument)
+	check(false, 1)
+	if f.Message == "" {
+		t.Fatal("lost collateral during review must be visible on return")
+	}
+	press(t, &m, Toggle, FetchOrder, Instrument)
+	f.SetSnapshot(row, order.FundsFor(a, row), time.Now())
+	if f.Stage != EditOrder || f.UseMargin || f.Message == "" || f.Draft.Lots != 2 {
+		t.Fatal("lost collateral should return to editing without changing quantity")
+	}
+	press(t, &m, Toggle, FetchOrder, Instrument)
+	f.SetSnapshot(row, order.FundsFor(a, row), time.Now())
+	if f.Stage != EditOrder || f.Message == "" {
+		t.Fatal("review offered despite insufficient own funds")
+	}
+	a.Portfolio = &domain.Portfolio{Kind: "MC", AvailableCash: new(domain.Decimal("900"))}
+	f.UpdateFunds(a)
+	check(false, 1)
+	press(t, &m, Up, None, Instrument)
+	press(t, &m, Accept, None, Instrument)
+	check(true, 3)
+	press(t, &m, Toggle, FetchOrder, Instrument)
+	unavailable := row
+	unavailable.Quote.Ask = nil
+	f.SetSnapshot(unavailable, order.Funds{Cash: f.Cash}, time.Now())
+	if f.Stage != EditOrder || f.UseMargin || f.Message == "" {
+		t.Fatal("missing ask must not leave the margin switch enabled after collateral was lost")
+	}
+	press(t, &m, Back, None, Instrument)
+	press(t, &m, Toggle, FetchOrder, Instrument)
+	f.SetSnapshot(row, order.FundsFor(a, row), time.Now())
+	check(false, 1)
+	press(t, &m, Back, None, Instrument)
+	press(t, &m, ActionY, FetchOrder, Instrument)
+	f.SetSnapshot(row, order.FundsFor(a, row), time.Now())
+	press(t, &m, Up, None, Instrument)
+	if f.CheckMargin || f.UseMargin || !f.CheckPrice {
+		t.Fatal("borrowing leaked into a sale")
 	}
 }

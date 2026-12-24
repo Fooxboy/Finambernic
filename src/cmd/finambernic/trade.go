@@ -56,6 +56,11 @@ func commandFor(s app.Ticket, account string) (order.Command, error) {
 	if err != nil {
 		return order.Command{}, err
 	}
+	if d.Side == order.Buy {
+		if err := s.Funds.CheckBuy(s.Row, d, s.UseMargin); err != nil {
+			return order.Command{}, err
+		}
+	}
 	var id [10]byte
 	rand.Read(id[:])
 	c := order.Command{AccountID: account, ClientID: hex.EncodeToString(id[:]), Symbol: d.Symbol, Side: d.Side, Kind: d.Kind, Units: e.Units, LimitPrice: d.LimitPrice, StopPrice: d.StopPrice, Condition: d.Condition}
@@ -140,6 +145,20 @@ func checkQuote(c order.Command, q domain.Quote, now time.Time) string {
 	return ""
 }
 
+func checkPurchase(t app.Ticket, row portfolio.Row, e order.Estimate, funds order.Funds) string {
+	if err := funds.CheckBuy(row, t.Draft, t.UseMargin); err != nil {
+		return err.Error()
+	}
+	if t.UseMargin {
+		confirmed := portfolio.Rational(t.Borrowed())
+		current := portfolio.Rational(funds.Borrowed(e))
+		if confirmed == nil || current == nil || current.Cmp(confirmed) > 0 {
+			return "Оценка займа изменилась. Проверьте сумму ещё раз."
+		}
+	}
+	return ""
+}
+
 // preflight is read-only. Revalidate the exact frozen intent; a changed
 // position, tick or lot must never silently rewrite the command.
 func preflight(ctx context.Context, src tradeReader, t app.Ticket, c order.Command) string {
@@ -168,9 +187,8 @@ func preflight(ctx context.Context, src tradeReader, t app.Ticket, c order.Comma
 		if p := row.Params.Longable; p != nil && p.Status != "AVAILABLE" {
 			return "Покупка этой бумаги недоступна на счёте."
 		}
-		cash, total := portfolio.Rational(snap.cash), portfolio.Rational(&e.Total)
-		if cash == nil || total == nil || cash.Cmp(total) < 0 {
-			return "Не удалось подтвердить достаточный остаток собственных средств."
+		if msg := checkPurchase(t, row, e, snap.funds); msg != "" {
+			return msg
 		}
 	} else {
 		rows, err := src.GetOrders(ctx, c.AccountID)
@@ -194,6 +212,14 @@ func preflight(ctx context.Context, src tradeReader, t app.Ticket, c order.Comma
 	}
 	if !ok {
 		return "Сейчас нет торговой сессии по этой бумаге."
+	}
+	// Other orders can consume cash or collateral during the preceding reads.
+	if c.Side == order.Buy {
+		a, err := src.GetAccount(ctx, c.AccountID)
+		if err != nil || a.ID != c.AccountID {
+			return "Не удалось повторно проверить доступные средства."
+		}
+		return checkPurchase(t, row, e, order.FundsFor(a, row))
 	}
 	// GetAccount can include theoretical positions. A buy might have been
 	// cancelled or an earlier sell filled while we checked active orders.

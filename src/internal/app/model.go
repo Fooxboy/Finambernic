@@ -107,6 +107,8 @@ type Model struct {
 	AccountOffline, QuotesOffline             bool
 	AccountRetrying, QuotesRetrying           bool
 	AccountPolling, QuotesPolling             bool
+	AccountStreaming, QuotesStreaming         bool
+	TradePricesLoading                        bool
 	AccountReason, QuotesReason               string
 	History                                   map[Series]History
 }
@@ -123,6 +125,8 @@ func (m *Model) Clear() {
 	m.AccountOffline, m.QuotesOffline = false, false
 	m.AccountRetrying, m.QuotesRetrying = false, false
 	m.AccountPolling, m.QuotesPolling = false, false
+	m.AccountStreaming, m.QuotesStreaming = false, false
+	m.TradePricesLoading = false
 	m.AccountReason, m.QuotesReason = "", ""
 	m.History = make(map[Series]History)
 }
@@ -178,8 +182,7 @@ func (m *Model) HandleAt(k Key, now time.Time) Effect {
 				m.Book.Mode = OrderDetail
 				return FetchBook
 			}
-			m.Ticket.Stage = EditOrder
-			m.Ticket.Message = "Подтверждение прервано. Проверьте заявку заново."
+			m.Ticket.ReturnToEdit("Подтверждение прервано. Проверьте заявку заново.")
 		}
 		return None
 	}

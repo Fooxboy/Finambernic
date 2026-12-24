@@ -13,7 +13,7 @@ func TestStopTicketFieldsAndPrices(t *testing.T) {
 	m := ticketModel()
 	f := &m.Ticket
 	press(t, &m, Toggle, FetchOrder, Instrument)
-	f.SetSnapshot(m.Portfolio.Rows[0], new(domain.Decimal("5000")), time.Unix(401, 0))
+	f.SetSnapshot(m.Portfolio.Rows[0], order.Funds{Cash: new(domain.Decimal("5000"))}, time.Unix(401, 0))
 	keys := func(ks ...Key) {
 		t.Helper()
 		for _, k := range ks {
@@ -24,7 +24,7 @@ func TestStopTicketFieldsAndPrices(t *testing.T) {
 		t.Helper()
 		want := order.Draft{Symbol: m.Selected(), Side: order.Buy, Kind: kind, Lots: 2,
 			LimitPrice: limit, StopPrice: stop, Condition: cond}
-		if f.Stage != EditOrder || f.Draft != want || f.CheckStop || f.CheckPrice || f.CheckCondition {
+		if f.Stage != EditOrder || f.Draft != want || f.CheckStop || f.CheckPrice || f.CheckCondition || f.CheckMargin {
 			t.Fatalf("got %+v, want %+v with focus on quantity", f.Draft, want)
 		}
 		if _, err := f.Preview(); err != nil {
@@ -49,7 +49,7 @@ func TestStopTicketFieldsAndPrices(t *testing.T) {
 	}
 	keys(Back, Next)
 	check(order.StopLimit, "42.20", "42.15", order.LastDown)
-	keys(Up, Right, Up, Left)
+	keys(Up, Up, Right, Up, Left)
 	if f.Draft.LimitPrice != "42.25" || f.Draft.StopPrice != "42.1" {
 		t.Fatal("stop and execution prices should change independently")
 	}
@@ -65,7 +65,7 @@ func TestStopTicketFieldsAndPrices(t *testing.T) {
 	check(order.Limit, "42.25", "", 0)
 	keys(Back)
 	press(t, &m, ActionY, FetchOrder, Instrument)
-	f.SetSnapshot(m.Portfolio.Rows[0], nil, time.Unix(402, 0))
+	f.SetSnapshot(m.Portfolio.Rows[0], order.Funds{}, time.Unix(402, 0))
 	keys(Prev)
 	if f.Draft.Condition != order.LastDown || f.Draft.StopPrice != "42.15" || f.Draft.LimitPrice != "42.15" || f.Draft.Lots != 1 {
 		t.Fatal("new sell ticket retained previous buy fields")

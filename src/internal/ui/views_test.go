@@ -96,15 +96,17 @@ func TestScreens(t *testing.T) {
 	m.Page = app.Holdings
 	m.Updated = time.Date(2026, 1, 1, 12, 30, 0, 0, time.UTC)
 	m.History = map[app.Series]app.History{}
-	m.Portfolio = portfolio.Portfolio{Equity: new(domain.Decimal("123456.78")), UnrealizedProfit: new(domain.Decimal("-1088.64")), Cash: []domain.Money{{Currency: "RUB", Units: 15636, Nanos: 10000000}}}
+	m.Portfolio = portfolio.Portfolio{Currency: "RUB", AvailableCash: new(domain.Decimal("22450")), Equity: new(domain.Decimal("123456.78")), UnrealizedProfit: new(domain.Decimal("-1088.64")), Cash: []domain.Money{{Currency: "RUB", Units: 15636, Nanos: 10000000}}}
 	render("empty")
 	for i, name := range []string{"SBER", "GAZP", "LKOH", "AFLT"} {
 		sym := name + "@MISX"
+		issuer := []string{"Сбербанк России", "Публичное акционерное общество «Газпром»", "ЛУКОЙЛ", "Аэрофлот"}[i]
 		n := new(domain.Decimal([]string{"310.1", "127.337", "6231", "46.38"}[i]))
 		pnl := new(domain.Decimal([]string{"41.22", "-64.15", "126", "-54.5"}[i]))
 		m.Portfolio.Rows = append(m.Portfolio.Rows, portfolio.Row{
-			Ticker: name, Venue: "MISX", Name: "Сбербанк России", Currency: "RUB", Price: n, Lots: new(domain.Decimal("2")), Value: new(domain.Decimal("6202")),
-			Position: domain.Position{Symbol: sym, CurrentPrice: n, AveragePrice: new(domain.Decimal("300.13")), AveragePriceCurrency: "RUB", DailyPnL: pnl, UnrealizedPnL: new(domain.Decimal("199.40"))},
+			Ticker: name, Venue: "MISX", Name: issuer, Currency: "RUB", Price: n, Lots: new(domain.Decimal("2")), Value: new(domain.Decimal([]string{"6202", "2546.74", "12462", "927.6"}[i])),
+			Asset:    domain.Asset{Symbol: sym, Type: "EQUITIES", QuoteCurrency: "RUB", PriceCost: "1"},
+			Position: domain.Position{Symbol: sym, Quantity: new(domain.Decimal([]string{"20", "20", "2", "20"}[i])), CurrentPrice: n, CurrentPriceCurrency: "RUB", AveragePrice: new(domain.Decimal([]string{"300.13", "132.337", "6611", "67.782"}[i])), AveragePriceCurrency: "RUB", DailyPnL: pnl, UnrealizedPnL: new(domain.Decimal([]string{"199.40", "-100", "-760", "-428.04"}[i]))},
 		})
 		var bars []domain.Candle
 		dec := func(f float64) *domain.Decimal { return new(domain.Decimal(strconv.FormatFloat(f, 'f', 2, 64))) }
@@ -117,7 +119,12 @@ func TestScreens(t *testing.T) {
 	}
 	render("portfolio")
 	r.pc = false
+	m.AccountStreaming, m.QuotesStreaming = true, true
 	render("portfolio-console")
+	m.Handle(app.Toggle)
+	render("total-console")
+	m.Handle(app.Toggle)
+	m.AccountStreaming, m.QuotesStreaming = false, false
 	r.pc = true
 	m.AccountOffline, m.QuotesOffline = true, true
 	m.AccountRetrying, m.QuotesRetrying = true, true
@@ -137,6 +144,9 @@ func TestScreens(t *testing.T) {
 	render("total")
 	m.Handle(app.Accept)
 	m.Portfolio.Rows[0].Asset = domain.Asset{Symbol: "SBER@MISX", Type: "EQUITIES", QuoteCurrency: "RUB", PriceCost: "1"}
+	r.pc, m.TradePricesLoading, m.Spinner = false, true, 2
+	render("card-loading")
+	r.pc, m.TradePricesLoading = true, false
 	m.Portfolio.Rows[0].Quote = domain.Quote{Symbol: "SBER@MISX", Timestamp: m.Updated, Bid: new(domain.Decimal("310.09")), Ask: new(domain.Decimal("310.10"))}
 	m.Portfolio.Rows[0].FromQuote = true
 	render("card")

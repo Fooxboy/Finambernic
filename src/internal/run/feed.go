@@ -33,7 +33,7 @@ type update struct {
 	account                        *domain.Account
 	quote                          *domain.Quote
 	polledQuotes                   []domain.Quote
-	polled, retrying               bool
+	polled, retrying, streamed     bool
 	reason                         string
 	epoch                          int
 	asset                          *portfolio.Instrument
@@ -100,7 +100,7 @@ func (f *Feed) listenAccount() {
 			if a.ID != f.id {
 				return errUnexpectedSnapshot
 			}
-			return emit(update{account: &a})
+			return emit(update{account: &a, streamed: true})
 		})
 	}
 	f.observe(ctx, update{accountDown: true}, listen, func(ctx context.Context) (update, error) {
@@ -378,6 +378,7 @@ func (f *Feed) reconcile(m *app.Model, now time.Time) {
 		f.epoch++
 		f.visible = nil
 		m.QuotesOffline, m.QuotesRetrying, m.QuotesPolling, m.QuotesReason = false, false, false, ""
+		m.QuotesStreaming = false
 		f.clearQuotes(m)
 	}
 	if now.Before(f.settle) {
@@ -435,9 +436,11 @@ func (f *Feed) Poll(m *app.Model, now time.Time) bool {
 			m.Error = "Не удалось загрузить счёт"
 		case u.account != nil:
 			f.account = *u.account
+			m.Ticket.UpdateFunds(f.account)
 			m.Busy = false
 			m.AccountOffline, m.AccountRetrying = false, false
 			m.AccountPolling, m.AccountReason = u.polled, u.reason
+			m.AccountStreaming = u.streamed
 			m.Updated = now
 			rebuild = true
 		case u.accountDown:
@@ -445,10 +448,12 @@ func (f *Feed) Poll(m *app.Model, now time.Time) bool {
 			m.Hold = app.Hold{}
 			m.AccountOffline, m.AccountRetrying = true, u.retrying
 			m.AccountPolling, m.AccountReason = false, u.reason
+			m.AccountStreaming = false
 		case u.quoteDown:
 			m.Hold = app.Hold{}
 			m.QuotesOffline, m.QuotesRetrying = true, u.retrying
 			m.QuotesPolling, m.QuotesReason = false, u.reason
+			m.QuotesStreaming = false
 			f.clearQuotes(m)
 		case u.polledQuotes != nil:
 			for _, q := range u.polledQuotes {
@@ -460,12 +465,18 @@ func (f *Feed) Poll(m *app.Model, now time.Time) bool {
 			}
 			m.QuotesOffline, m.QuotesRetrying = false, false
 			m.QuotesPolling, m.QuotesReason = true, u.reason
+			m.QuotesStreaming = false
 			rebuild = true
 		case u.quote != nil:
 			q := u.quote
 			i := f.items[q.Symbol]
 			if !q.Timestamp.IsZero() && q.Timestamp.Before(i.Quote.Timestamp) {
-				continue
+				if !m.QuotesPolling {
+					continue
+				}
+				// The first subscription snapshot may trail the last poll.
+				// Polling has stopped, but keep the newer price.
+				q = &i.Quote
 			}
 			if m.QuotesPolling {
 				// Only the symbol just received has a live update yet.
@@ -475,6 +486,7 @@ func (f *Feed) Poll(m *app.Model, now time.Time) bool {
 			f.items[q.Symbol] = i
 			m.QuotesOffline, m.QuotesRetrying = false, false
 			m.QuotesPolling, m.QuotesReason = false, ""
+			m.QuotesStreaming = true
 			rebuild = true
 		case u.asset != nil:
 			f.pendingJobs--
@@ -505,6 +517,17 @@ func (f *Feed) Poll(m *app.Model, now time.Time) bool {
 	}
 	if !m.Updated.IsZero() {
 		f.reconcile(m, now)
+	}
+	// A subscription can be silent for individual instruments. Stop showing
+	// loading dots after the initial wait, even if other symbols keep ticking.
+	loading := false
+	if m.Page == app.Instrument && m.Selected() != "" && !m.QuotesOffline && now.Before(f.settle.Add(12*time.Second)) {
+		row := m.Portfolio.Rows[m.Index]
+		loading = row.Quote.Symbol == "" || row.Asset.Symbol == "" && f.requested[m.Selected()].IsZero()
+	}
+	if m.TradePricesLoading != loading {
+		m.TradePricesLoading = loading
+		changed = true
 	}
 	return changed
 }

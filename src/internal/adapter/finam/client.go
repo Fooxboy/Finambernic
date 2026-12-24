@@ -37,6 +37,7 @@ var (
 
 type Client struct {
 	conn     *grpc.ClientConn
+	wsURL    string
 	auth     auth.AuthServiceClient
 	accounts accounts.AccountsServiceClient
 	market   marketdata.MarketDataServiceClient
@@ -136,6 +137,7 @@ func Open(ctx context.Context, secret string) (*Client, error) {
 		return nil, rpcError("connect", err)
 	}
 	c := newClient(conn, secret)
+	c.wsURL = "wss://api.finam.ru/ws"
 	if _, err = c.Session(ctx); err != nil {
 		c.Close()
 		return nil, err

@@ -293,13 +293,7 @@ func (t *terminal) frame(keys []window.Key) (*image.RGBA, bool) {
 	}
 	t.pollOrder(now)
 	t.pollBook(now)
-	animating := t.model.Busy || t.model.Ticket.Loading() || t.model.Book.Loading
-	if t.model.Page == app.Accounts {
-		for _, card := range t.model.Accounts {
-			animating = animating || card.Loading
-		}
-	}
-	if animating && !t.model.Help && !t.model.ConfirmLogout && !now.Before(t.nextFrame) {
+	if !now.Before(t.nextFrame) && ui.Animating(&t.model) {
 		t.model.Spinner = (t.model.Spinner + 1) % 16
 		t.dirty = true
 	}

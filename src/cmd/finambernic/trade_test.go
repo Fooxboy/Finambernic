@@ -98,13 +98,13 @@ func reviewTicket(t *testing.T, src *fakeTrader) app.Ticket {
 		t.Fatal(snap.message)
 	}
 	ticket := app.Ticket{Stage: app.LoadingOrder, Draft: order.Draft{Symbol: "S@X", Side: order.Buy}}
-	ticket.SetSnapshot(snap.row, snap.cash, time.Now())
+	ticket.SetSnapshot(snap.row, snap.funds, time.Now())
 	if ticket.Stage != app.EditOrder {
 		t.Fatal(ticket.Message)
 	}
 	ticket.Draft.Lots = 2
 	ticket.Stage = app.CheckingOrder
-	ticket.SetSnapshot(snap.row, snap.cash, time.Now())
+	ticket.SetSnapshot(snap.row, snap.funds, time.Now())
 	if ticket.Stage != app.ReviewOrder {
 		t.Fatal(ticket.Message)
 	}

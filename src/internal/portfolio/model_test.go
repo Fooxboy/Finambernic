@@ -6,6 +6,28 @@ import (
 	"github.com/Fooxboy/Finambernic/src/internal/domain"
 )
 
+func TestPositionResultsAreCompleteAndPeriodScoped(t *testing.T) {
+	p := Portfolio{Currency: "RUB", UnrealizedProfit: dec("-51.13")}
+	for _, s := range []string{"100", "0", "0.001", "-0.012", "-90"} {
+		p.Rows = append(p.Rows, Row{Currency: "RUB", Position: domain.Position{DailyPnL: dec(s)}})
+	}
+	if n, c := p.PositionResult(false); n == nil || *n != "9.989" || c != "RUB" {
+		t.Fatal("daily sum must include off-screen positions before rounding")
+	}
+	p.Rows[4].Currency = "USD"
+	if n, _ := p.PositionResult(false); n != nil {
+		t.Fatal("mixed currencies were added")
+	}
+	p.Rows[4].Currency = "RUB"
+	p.Rows[4].Position.DailyPnL = nil
+	if n, _ := p.PositionResult(false); n != nil {
+		t.Fatal("incomplete daily sum")
+	}
+	if n, c := p.PositionResult(true); n != p.UnrealizedProfit || c != "RUB" {
+		t.Fatal("all-time result must use the broker's aggregate")
+	}
+}
+
 func position() (domain.Account, Instrument) {
 	const symbol = "TEST@EX"
 	account := domain.Account{

@@ -23,10 +23,11 @@ const (
 // Ticket is an overlay on the instrument. Only a separate hold can submit it.
 // A review is an immutable snapshot, separate from the live portfolio.
 type Ticket struct {
+	order.Funds
 	Stage                     TicketStage
 	Draft                     order.Draft
 	Row                       portfolio.Row
-	Cash                      *domain.Decimal
+	UseMargin, CheckMargin    bool
 	CheckedAt                 time.Time
 	Message                   string
 	CheckPrice                bool
@@ -35,6 +36,7 @@ type Ticket struct {
 	savedLimit                domain.Decimal
 	savedStop                 domain.Decimal
 	savedCondition            order.Condition
+	pendingFunds              *order.Funds
 }
 
 func (t *Ticket) Active() bool  { return t.Stage != 0 }
@@ -54,7 +56,7 @@ func (t *Ticket) Block(reason string) {
 // snapshot is still editable, but cannot be used as a completed review.
 func (t *Ticket) LoadFailed(reason string) {
 	if t.Stage == CheckingOrder {
-		t.Stage, t.Message = EditOrder, reason
+		t.ReturnToEdit(reason)
 		return
 	}
 	t.Block(reason)
@@ -62,7 +64,7 @@ func (t *Ticket) LoadFailed(reason string) {
 
 // SetSnapshot checks a fresh account-specific snapshot on entry and again on
 // review. Changing the lot must never silently change the requested quantity.
-func (t *Ticket) SetSnapshot(row portfolio.Row, cash *domain.Decimal, now time.Time) {
+func (t *Ticket) SetSnapshot(row portfolio.Row, funds order.Funds, now time.Time) {
 	if !t.Loading() {
 		return
 	}
@@ -77,8 +79,10 @@ func (t *Ticket) SetSnapshot(row portfolio.Row, cash *domain.Decimal, now time.T
 		t.Block("Изменились условия заявки. Создайте новый черновик.")
 		return
 	}
-	t.Row, t.Cash, t.CheckedAt, t.Message = row, cash, now, ""
+	t.Row, t.Funds, t.CheckedAt, t.Message = row, funds, now, ""
+	t.pendingFunds = nil
 	if first {
+		t.UseMargin, t.CheckMargin = false, false
 		draft, err := order.New(row, t.Draft.Side)
 		if err != nil {
 			t.Block(err.Error())
@@ -88,11 +92,53 @@ func (t *Ticket) SetSnapshot(row portfolio.Row, cash *domain.Decimal, now time.T
 		t.Stage = EditOrder
 		return
 	}
+	if t.disableMissingMargin() {
+		t.Stage = EditOrder
+		return
+	}
 	if _, err := t.Draft.Estimate(row); err != nil {
 		t.Stage, t.Message = EditOrder, err.Error()
 		return
 	}
+	if t.Draft.Side == order.Buy {
+		if err := t.Funds.CheckBuy(row, t.Draft, t.UseMargin); err != nil {
+			t.Stage, t.Message = EditOrder, err.Error()
+			return
+		}
+	}
 	t.Stage = ReviewOrder
+}
+
+// Keep the confirmed amounts frozen until the user returns to the editor.
+func (t *Ticket) UpdateFunds(a domain.Account) {
+	if t.Draft.Side != order.Buy || a.ID != t.Row.Params.AccountID {
+		return
+	}
+	switch t.Stage {
+	case ReviewOrder, CheckingOrder:
+		funds := order.FundsFor(a, t.Row)
+		t.pendingFunds = &funds
+	case EditOrder, EditDigits:
+		t.Funds = order.FundsFor(a, t.Row)
+		t.disableMissingMargin()
+	}
+}
+
+func (t *Ticket) ReturnToEdit(reason string) {
+	t.Stage, t.Message = EditOrder, reason
+	if t.pendingFunds != nil {
+		t.Funds, t.pendingFunds = *t.pendingFunds, nil
+		t.disableMissingMargin()
+	}
+}
+
+func (t *Ticket) disableMissingMargin() bool {
+	if t.UseMargin && t.MarginCash == nil {
+		t.UseMargin = false
+		t.Message = "Заём больше недоступен. Проверьте сумму покупки."
+		return true
+	}
+	return false
 }
 
 func (t *Ticket) updateQuote(q domain.Quote) {
@@ -120,6 +166,21 @@ func (t Ticket) candidate() order.Draft {
 
 func (t Ticket) Preview() (order.Estimate, error) { return t.candidate().Estimate(t.Row) }
 
+const maxInputLots = 999_999_999
+
+func (t Ticket) MaxLots() (int64, bool) {
+	n, err := t.Funds.MaxLots(t.Row, t.candidate(), t.UseMargin)
+	return min(n, maxInputLots), err == nil
+}
+
+func (t Ticket) Borrowed() *domain.Decimal {
+	e, err := t.Preview()
+	if err != nil || t.Draft.Side != order.Buy {
+		return nil
+	}
+	return t.Funds.Borrowed(e)
+}
+
 func (t Ticket) Step() domain.Decimal {
 	d := t.candidate()
 	price := d.LimitPrice
@@ -132,17 +193,13 @@ func (t Ticket) Step() domain.Decimal {
 
 // Warnings qualify an estimate. A cash balance is not a broker-approved limit.
 func (t Ticket) Warning() string {
-	e, err := t.Preview()
+	_, err := t.Preview()
 	if err != nil {
 		return ""
 	}
 	if t.Draft.Side == order.Buy {
-		cash, total := portfolio.Rational(t.Cash), portfolio.Rational(&e.Total)
-		if cash == nil {
-			return "Остаток собственных средств неизвестен."
-		}
-		if total != nil && cash.Cmp(total) < 0 {
-			return "Сумма превышает собственные средства."
+		if err := t.Funds.CheckBuy(t.Row, t.candidate(), t.UseMargin); err != nil {
+			return err.Error()
 		}
 	}
 	if t.Row.Params.IsTradable == nil {
@@ -188,7 +245,7 @@ func (t *Ticket) handle(k Key) Effect {
 		t.Message = ""
 		switch t.Stage {
 		case ReviewOrder, CheckingOrder, EditDigits:
-			t.Stage = EditOrder
+			t.ReturnToEdit("")
 		default:
 			*t = Ticket{}
 		}
@@ -224,7 +281,9 @@ func (t *Ticket) handle(k Key) Effect {
 			if k == Left {
 				delta = -1
 			}
-			if t.CheckCondition {
+			if t.CheckMargin {
+				t.setMargin(k == Right)
+			} else if t.CheckCondition {
 				t.flipCondition()
 			} else if t.CheckStop {
 				price, err := t.Draft.AdjustStop(t.Row, delta)
@@ -241,10 +300,12 @@ func (t *Ticket) handle(k Key) Effect {
 					t.Draft.LimitPrice = price
 				}
 			} else {
-				t.Draft.Lots = max(1, min(999999999, t.Draft.Lots+delta))
+				t.Draft.Lots = max(1, min(maxInputLots, t.Draft.Lots+delta))
 			}
 		case Accept:
-			if t.CheckCondition {
+			if t.CheckMargin {
+				t.setMargin(!t.UseMargin)
+			} else if t.CheckCondition {
 				t.flipCondition()
 			} else {
 				t.startDigits()
@@ -287,7 +348,15 @@ func (t *Ticket) changeKind(k Key) {
 			}
 		}
 	}
-	t.CheckPrice, t.CheckCondition, t.CheckStop = false, false, false
+	t.CheckPrice, t.CheckCondition, t.CheckStop, t.CheckMargin = false, false, false, false
+}
+
+func (t *Ticket) setMargin(enabled bool) {
+	if enabled && (t.Draft.Side != order.Buy || t.MarginCash == nil) {
+		t.Message = "Заём недоступен для этой бумаги или счёта."
+		return
+	}
+	t.UseMargin = enabled
 }
 
 func (t *Ticket) flipCondition() {
@@ -305,6 +374,9 @@ func (t *Ticket) changeField(k Key) {
 	}
 	if t.Draft.Kind.HasLimit() {
 		fields = append(fields, &t.CheckPrice)
+	}
+	if t.Draft.Side == order.Buy {
+		fields = append(fields, &t.CheckMargin)
 	}
 	at := 0
 	for i, field := range fields {
