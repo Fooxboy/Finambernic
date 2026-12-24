@@ -1,0 +1,17 @@
+/bin/
+/dist/
+/docs/
+/.env
+/.env.*
+finam.txt
+private/
+*.secret
+*.key
+*.token
+*.log
+*.test
+/finambernic
+/finambernic.exe
+/finambernic-check
+/finambernic-check.exe
+/coverage.out
