@@ -9,7 +9,6 @@ import (
 	"github.com/Fooxboy/Finambernic/src/internal/app"
 	"github.com/Fooxboy/Finambernic/src/internal/domain"
 	"github.com/Fooxboy/Finambernic/src/internal/order"
-	"github.com/Fooxboy/Finambernic/src/internal/portfolio"
 )
 
 type changingPosition struct {
@@ -93,7 +92,7 @@ func TestBookTradeRoundTrip(t *testing.T) {
 	src := sampleTrader()
 	term := bookDevice(t, src, journal(t.TempDir()))
 	m := &term.model
-	m.Portfolio = portfolio.Build(src.account, nil)
+	m.Portfolio = src.portfolio()
 	drive(t, term, app.Accept, app.Toggle)
 	if m.Ticket.Stage != app.EditOrder {
 		t.Fatal("draft not opened")
@@ -148,7 +147,7 @@ func TestBookLostReplyAndRestart(t *testing.T) {
 		src.placeErr = finam.ErrOrderUnknown
 		first := bookDevice(t, src, j)
 		first.model.Page = app.Instrument
-		first.model.Portfolio = portfolio.Build(src.account, nil)
+		first.model.Portfolio = src.portfolio()
 		first.model.Ticket = reviewTicket(t, src)
 		confirm(t, first)
 		if !first.model.Book.Unknown || len(src.placed) != 1 {

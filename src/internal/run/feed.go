@@ -62,6 +62,7 @@ type Feed struct {
 	settle           time.Time
 	epoch            int
 	stopQuotes       context.CancelFunc
+	browsing         bool
 	analysis         *analysisLoad
 }
 
@@ -305,13 +306,18 @@ func (f *Feed) requestInstrument(symbol string, now time.Time) {
 		return
 	}
 	f.requested[symbol] = time.Time{}
+	// The instrument description is stable for the session. Permissions
+	// belong to this particular account and can change during the session.
+	a := f.items[symbol].Asset
 	f.job(func(ctx context.Context) update {
-		a, err := f.src.GetAsset(ctx, f.id, symbol)
-		if err != nil {
-			a = domain.Asset{}
+		if a.Symbol != symbol {
+			asset, err := f.src.GetAsset(ctx, f.id, symbol)
+			if err == nil && asset.Symbol == symbol {
+				a = asset
+			}
 		}
 		p, err := f.src.GetAssetParams(ctx, f.id, symbol)
-		if err != nil {
+		if err != nil || p.AccountID != f.id || p.Symbol != symbol {
 			p = domain.AssetParams{}
 		}
 		return update{symbol: symbol, asset: &portfolio.Instrument{Asset: a, Params: p}}
@@ -362,14 +368,24 @@ func (f *Feed) requestHistory(m *app.Model, key app.Series, now time.Time) {
 }
 
 func (f *Feed) reconcile(m *app.Model, now time.Time) {
-	rows := m.Portfolio.Rows
 	var want []string
-	for _, row := range rows[m.Offset:min(m.Offset+app.PageSize, len(rows))] {
-		if s := row.Position.Symbol; s != "" && !slices.Contains(want, s) {
-			want = append(want, s)
+	browsing := m.Page == app.Market || m.MarketCard()
+	if m.MarketCard() {
+		want = []string{m.Selected()}
+	} else if m.Page == app.Market {
+		for _, v := range m.Market.Visible() {
+			want = append(want, v.Symbol)
+		}
+	} else {
+		rows := m.Portfolio.Rows
+		for _, row := range rows[m.Offset:min(m.Offset+app.PageSize, len(rows))] {
+			if s := row.Position.Symbol; s != "" && !slices.Contains(want, s) {
+				want = append(want, s)
+			}
 		}
 	}
-	if !slices.Equal(want, f.pending) {
+	changed := !slices.Equal(want, f.pending)
+	if changed {
 		f.pending = want
 		f.settle = now.Add(160 * time.Millisecond)
 		if f.stopQuotes != nil {
@@ -378,11 +394,19 @@ func (f *Feed) reconcile(m *app.Model, now time.Time) {
 		}
 		f.epoch++
 		f.visible = nil
+		f.trimMarket(want)
 		m.QuotesOffline, m.QuotesRetrying, m.QuotesPolling, m.QuotesReason = false, false, false, ""
 		m.QuotesStreaming = false
 		f.clearQuotes(m)
 	}
+	if browsing && (changed || !f.browsing) {
+		f.marketRows(m)
+	}
+	f.browsing = browsing
 	if now.Before(f.settle) {
+		return
+	}
+	if m.Page == app.Market && (m.Market.Searching || m.Market.Loading) {
 		return
 	}
 	if !slices.Equal(want, f.visible) {
@@ -402,6 +426,44 @@ func (f *Feed) reconcile(m *app.Model, now time.Time) {
 	}
 }
 
+// A long session can visit thousands of instruments. Keep account assets,
+// the viewport and any pending jobs, but bound off-screen metadata.
+func (f *Feed) trimMarket(want []string) {
+	if len(f.items) < 64+len(f.account.Positions) {
+		return
+	}
+	for symbol := range f.items {
+		if at, ok := f.requested[symbol]; ok && at.IsZero() {
+			continue // Never start a second request while the first one is in flight.
+		}
+		if slices.Contains(want, symbol) || slices.ContainsFunc(f.account.Positions, func(p domain.Position) bool { return p.Symbol == symbol }) {
+			continue
+		}
+		delete(f.items, symbol)
+		delete(f.requested, symbol)
+	}
+}
+
+func (f *Feed) marketRows(m *app.Model) {
+	if m.Page != app.Market && !m.MarketCard() {
+		return
+	}
+	rows := m.Market.Rows
+	if rows == nil {
+		rows = make(map[string]portfolio.Row, app.PageSize)
+		m.Market.Rows = rows
+	}
+	clear(rows)
+	if m.MarketCard() {
+		v := m.Market.Card
+		rows[v.Symbol] = portfolio.MarketRow(f.account, v, f.items[v.Symbol])
+		return
+	}
+	for _, v := range m.Market.Visible() {
+		rows[v.Symbol] = portfolio.MarketRow(f.account, v, f.items[v.Symbol])
+	}
+}
+
 // On disconnect, fall back to CurrentPrice from the account snapshot.
 // Never restore a previous subscription's last trade when scrolling back.
 func (f *Feed) clearQuotes(m *app.Model) {
@@ -414,6 +476,7 @@ func (f *Feed) clearQuotes(m *app.Model) {
 		}
 	}
 	if changed {
+		f.marketRows(m)
 		m.SetPortfolio(portfolio.Build(f.account, f.items))
 	}
 }
@@ -492,15 +555,9 @@ func (f *Feed) Poll(m *app.Model, now time.Time) bool {
 		case u.asset != nil:
 			f.pendingJobs--
 			i := *u.asset
-			if i.Asset.Symbol == "" || i.Params.Symbol == "" {
-				f.requested[u.symbol] = now.Add(time.Minute)
-				if i.Asset.Symbol == "" {
-					i.Asset = f.items[u.symbol].Asset
-				}
-				if i.Params.Symbol == "" {
-					i.Params = f.items[u.symbol].Params
-				}
-			}
+			// Only visible rows are refreshed. Never fall back to a previously
+			// granted permission when the broker no longer supplies a decision.
+			f.requested[u.symbol] = now.Add(time.Minute)
 			i.Quote = f.items[u.symbol].Quote
 			f.items[u.symbol] = i
 			rebuild = true
@@ -514,6 +571,7 @@ func (f *Feed) Poll(m *app.Model, now time.Time) bool {
 		}
 	}
 	if rebuild {
+		f.marketRows(m)
 		m.SetPortfolio(portfolio.Build(f.account, f.items))
 	}
 	if !m.Updated.IsZero() {
@@ -523,7 +581,7 @@ func (f *Feed) Poll(m *app.Model, now time.Time) bool {
 	// loading dots after the initial wait, even if other symbols keep ticking.
 	loading := false
 	if m.Page == app.Instrument && m.Selected() != "" && !m.QuotesOffline && now.Before(f.settle.Add(12*time.Second)) {
-		row := m.Portfolio.Rows[m.Index]
+		row := m.Current()
 		loading = row.Quote.Symbol == "" || row.Asset.Symbol == "" && f.requested[m.Selected()].IsZero()
 	}
 	if m.TradePricesLoading != loading {

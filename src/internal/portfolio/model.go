@@ -80,7 +80,7 @@ func Build(account domain.Account, instruments map[string]Instrument) Portfolio 
 }
 
 func buildRow(accountID string, p domain.Position, data Instrument) Row {
-	ticker, venue, _ := strings.Cut(p.Symbol, "@")
+	ticker, venue := domain.SplitSymbol(p.Symbol)
 	row := Row{
 		Position: p, Ticker: ticker, Venue: venue,
 		Price: p.CurrentPrice, Currency: p.CurrentPriceCurrency,

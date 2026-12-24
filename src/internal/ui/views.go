@@ -15,6 +15,12 @@ import (
 func (p *Renderer) Draw(m *app.Model) *image.RGBA {
 	p.box(0, 0, 640, 480, base)
 	switch {
+	case m.Page == app.Market:
+		if m.Help {
+			p.marketHelp(m)
+		} else {
+			p.market(m)
+		}
 	case m.Page == app.Analytics:
 		if m.Help {
 			p.analyticsHelp(m)
@@ -31,6 +37,12 @@ func (p *Renderer) Draw(m *app.Model) *image.RGBA {
 		p.orderHelp()
 	case m.Ticket.Active():
 		p.orderTicket(m)
+	case m.Page == app.Instrument && m.Info:
+		if m.Help {
+			p.infoHelp()
+		} else {
+			p.instrumentInfo(m)
+		}
 	case m.Help:
 		p.help(m)
 	case m.Page == app.Welcome:
@@ -106,6 +118,17 @@ func Animating(m *app.Model) bool {
 		return false
 	}
 	switch m.Page {
+	case app.Market:
+		if m.Market.Loading {
+			return true
+		}
+		if !m.Market.Searching {
+			for _, v := range m.Market.Visible() {
+				if _, ok := m.History[app.Series{Symbol: v.Symbol, Period: "M5"}]; !ok {
+					return true
+				}
+			}
+		}
 	case app.Analytics:
 		return m.Analysis.Loading || m.Analysis.LoadingAssets
 	case app.Accounts:
@@ -122,9 +145,12 @@ func Animating(m *app.Model) bool {
 			}
 		}
 	case app.Instrument:
+		if m.Info {
+			return m.TradePricesLoading
+		}
 		if s := m.Selected(); s != "" {
 			_, ready := m.History[app.Series{Symbol: s, Period: app.Periods[m.Period]}]
-			return !ready || !m.Enlarged && m.TradePricesLoading && showsTradeButtons(m.Portfolio.Rows[m.Index])
+			return !ready || !m.Enlarged && m.TradePricesLoading && showsTradeButtons(m.Current())
 		}
 	}
 	return false
@@ -321,13 +347,20 @@ func (p *Renderer) head(m *app.Model, title string) {
 	if m.Account >= 0 && m.Account < len(m.Accounts) {
 		name, _ = accountLabels(m.Accounts[m.Account])
 	}
+	if m.Page == app.Holdings {
+		end -= 104
+		p.round(end+10, 12, 90, 30, 7, focus)
+		p.round(end+15, 16, 22, 22, 5, gold)
+		p.text(end+21, 32, -14, base, "Y")
+		p.text(end+42, 33, -15, gold, "Рынок")
+	}
 	x := 56 + min(242, p.width(-24, title)) + 18
 	if name != "" && x+p.width(-16, name) > end {
 		p.label(56, 23, -20, end-56, ink, title)
 		p.label(56, 43, -15, end-56, muted, name)
 		return
 	}
-	p.label(56, 35, -24, 242, ink, title)
+	p.label(56, 35, -24, min(242, end-56), ink, title)
 	p.text(x, 33, -16, muted, name)
 }
 
@@ -383,11 +416,15 @@ func (p *Renderer) help(m *app.Model) {
 		{p.key("O", "Select"), "Открыть список заявок"},
 		{p.key("Esc", "B"), "Назад · в списке счетов — запрос на выход"},
 	}
+	if m.Page == app.Holdings {
+		lines[5] = [2]string{"Y", "Открыть рынок, поиск и избранное"}
+		lines[7] = [2]string{p.key("R", "Start, Y"), "Обновить портфель и котировки"}
+	}
 	if m.Page == app.Instrument && !m.Enlarged {
 		lines[1] = [2]string{"X / Y", "Открыть форму покупки / продажи"}
 		lines[3] = [2]string{p.key("Q", "L1"), "Линия или свечи"}
-		lines[4] = [2]string{p.key("E", "R1"), "Перейти к остаткам денег"}
-		lines[5] = [2]string{p.key("Esc", "B"), "Вернуться к позициям портфеля"}
+		lines[4] = [2]string{p.key("E", "R1"), "Информация о бумаге и добавление в избранное"}
+		lines[5] = [2]string{p.key("Esc", "B"), "Вернуться к списку бумаг"}
 		lines[7] = [2]string{p.key("F1", "Start"), "Закрыть подсказку"}
 	}
 	for i, pair := range lines {
@@ -395,8 +432,14 @@ func (p *Renderer) help(m *app.Model) {
 		p.text(24, y, -17, gold, pair[0])
 		p.label(118, y, 17, 495, ink, pair[1])
 	}
-	p.text(24, 321, 16, muted, "Доход учитывает только открытые позиции.")
-	p.text(24, 344, 16, muted, "«За всё время» — с начала каждой текущей позиции.")
+	if m.Page == app.Instrument && !m.Enlarged {
+		p.marketLock(32, 315)
+		p.text(52, 321, 16, ink, "Операция недоступна на этом счёте. Подробности в «Инфо».")
+		p.text(24, 344, 16, muted, "Без подтверждения Финама кнопка остаётся неактивной.")
+	} else {
+		p.text(24, 321, 16, muted, "Доход учитывает только открытые позиции.")
+		p.text(24, 344, 16, muted, "«За всё время» — с начала каждой текущей позиции.")
+	}
 	if m.AccountReason != "" || m.QuotesReason != "" {
 		for i, s := range []struct {
 			name, reason string

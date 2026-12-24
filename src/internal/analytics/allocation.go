@@ -27,7 +27,7 @@ func PriceFactor(a domain.Asset) *big.Rat {
 	if portfolio.OrdinaryPrice(a) {
 		return big.NewRat(1, 1)
 	}
-	_, venue, _ := strings.Cut(a.Symbol, "@")
+	_, venue := domain.SplitSymbol(a.Symbol)
 	if a.MIC != "" {
 		if venue != "" && venue != a.MIC {
 			return nil
@@ -141,7 +141,7 @@ func Allocate(p portfolio.Portfolio) Allocation {
 		if price == nil || price.Sign() <= 0 || factor == nil {
 			return Allocation{Problem: "Не удалось оценить все бумаги."}
 		}
-		name, _, _ := strings.Cut(pos.Symbol, "@")
+		name, _ := domain.SplitSymbol(pos.Symbol)
 		kind := "Акции"
 		if asset.Bond != nil {
 			kind = "Облигации"

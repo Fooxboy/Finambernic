@@ -61,7 +61,7 @@ func start(path string) error {
 		t.model.CanResume = true
 		t.restore()
 	}
-	return window.Run(t.frame)
+	return window.Run(t.frame, func() bool { return t.model.Page == app.Market && t.model.Market.Searching && !t.model.Help })
 }
 
 type connection struct {
@@ -82,6 +82,7 @@ type terminal struct {
 	cancel      context.CancelFunc
 	current     connection
 	feed        *run.Feed
+	market      marketSession
 	previews    chan preview
 	stopPreview context.CancelFunc
 	dirty       bool
@@ -170,6 +171,7 @@ func (t *terminal) logout() {
 }
 
 func (t *terminal) closeSession() {
+	t.market.close()
 	t.stopBook()
 	t.stopOrder()
 	t.stopPairing()
@@ -263,6 +265,10 @@ func (t *terminal) frame(keys []window.Key) (*image.RGBA, bool) {
 			t.fetchBook()
 		case app.FetchAnalysis:
 			t.feed.Analyze(&t.model)
+		case app.FetchMarket:
+			t.fetchMarket()
+		case app.SaveMarket:
+			t.saveMarket()
 		case app.Logout:
 			t.closeSession()
 		case app.ConfirmSession, app.UpdateAccounts:
@@ -273,6 +279,7 @@ func (t *terminal) frame(keys []window.Key) (*image.RGBA, bool) {
 				t.feed.Close()
 			}
 			id := t.current.session.AccountIDs[t.model.Account]
+			t.openMarketAccount(id)
 			t.feed = run.Start(context.Background(), t.current.client, id, finam.Watch)
 		case app.LeaveAccount:
 			if t.feed != nil {
@@ -290,6 +297,7 @@ func (t *terminal) frame(keys []window.Key) (*image.RGBA, bool) {
 	default:
 	}
 	t.updatePreviews()
+	t.pollMarket()
 	if t.feed != nil && t.feed.Poll(&t.model, now) {
 		t.dirty = true
 	}

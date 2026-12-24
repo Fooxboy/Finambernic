@@ -41,6 +41,7 @@ const (
 	EnterKey
 	PairPhone
 	Analytics
+	Market
 )
 
 type Effect int
@@ -65,6 +66,8 @@ const (
 	CancelTrade
 	ResolveTrade
 	FetchAnalysis
+	FetchMarket
+	SaveMarket
 )
 
 const PageSize = 4
@@ -106,6 +109,9 @@ type Model struct {
 	Account, Index, Offset, CashIndex, Period int
 	Portfolio                                 portfolio.Portfolio
 	Analysis                                  Analysis
+	Market                                    Browser
+	Info                                      bool
+	InfoTab                                   int
 	Updated                                   time.Time
 	AccountOffline, QuotesOffline             bool
 	AccountRetrying, QuotesRetrying           bool
@@ -121,6 +127,8 @@ func (m *Model) Clear() {
 	m.Book, m.Hold = Book{}, Hold{}
 	m.Portfolio = portfolio.Portfolio{}
 	m.Analysis = Analysis{}
+	m.Market = Browser{}
+	m.Info, m.InfoTab = false, 0
 	m.Index, m.Offset, m.CashIndex, m.Period = 0, 0, 0, 0
 	m.Enlarged, m.Line, m.Total = false, false, false
 	m.Error = ""
@@ -136,6 +144,13 @@ func (m *Model) Clear() {
 }
 
 func (m *Model) Selected() string {
+	if m.MarketCard() {
+		return m.Market.Card.Symbol
+	}
+	return m.holding()
+}
+
+func (m *Model) holding() string {
 	if m.Index >= 0 && m.Index < len(m.Portfolio.Rows) {
 		return m.Portfolio.Rows[m.Index].Position.Symbol
 	}
@@ -143,26 +158,37 @@ func (m *Model) Selected() string {
 }
 
 func (m *Model) SetPortfolio(p portfolio.Portfolio) {
-	symbol := m.Selected()
+	symbol := m.holding()
 	m.Portfolio = p
-	if symbol != "" && m.Selected() != symbol {
+	if symbol != "" && m.holding() != symbol {
 		for i, r := range p.Rows {
 			if r.Position.Symbol == symbol {
 				m.Index = i
 				break
 			}
 		}
-		if m.Page == Instrument && m.Selected() != symbol {
+		if m.Page == Instrument && !m.MarketCard() && m.holding() != symbol {
 			m.Ticket = Ticket{}
 			m.Hold = Hold{}
 			m.Help = false
 			m.Page = Holdings
 			m.Enlarged = false
+			m.Info = false
 		}
 	}
 	m.clamp()
 	if m.Ticket.Active() && m.Selected() != "" && m.Selected() == m.Ticket.Draft.Symbol {
-		m.Ticket.updateQuote(m.Portfolio.Rows[m.Index].Quote)
+		row := m.Current()
+		if m.Ticket.Stage == ReviewOrder && m.Book.Mode == 0 {
+			// A permission refresh can arrive while A is being held. Do not
+			// resume an interrupted confirmation if access returns later.
+			if err := order.CheckAccess(row, m.Ticket.Draft.Side); err != nil {
+				m.Hold = Hold{}
+				m.Ticket.Block(err.Error())
+				return
+			}
+		}
+		m.Ticket.updateQuote(row.Quote)
 	}
 }
 
@@ -197,7 +223,7 @@ func (m *Model) HandleAt(k Key, now time.Time) Effect {
 		m.Ticket = Ticket{}
 		return Quit
 	}
-	if k == ActionY && (m.Page != Instrument || m.Enlarged || m.Error != "" || m.Book.Mode != 0) {
+	if k == ActionY && (m.Page != Instrument && m.Page != Market && m.Page != Holdings || m.Enlarged || m.Error != "" || m.Book.Mode != 0) {
 		k = Refresh
 	}
 	if m.ConfirmLogout {
@@ -225,6 +251,10 @@ func (m *Model) HandleAt(k Key, now time.Time) Effect {
 		return None
 	}
 	if m.Help {
+		if m.Page == Holdings && k == ActionY {
+			m.Help = false
+			return m.HandleAt(Refresh, now)
+		}
 		if k == Back || k == Accept {
 			m.Help = false
 		}
@@ -235,6 +265,21 @@ func (m *Model) HandleAt(k Key, now time.Time) Effect {
 	}
 	if m.Page == Analytics {
 		return m.analysisInput(k)
+	}
+	if m.Page == Market {
+		return m.marketInput(k)
+	}
+	if m.Page == Instrument && m.Info {
+		m.Market.Notice = ""
+		switch k {
+		case Back, Accept:
+			m.Info = false
+		case Prev, Next, Left, Right:
+			m.InfoTab = 1 - m.InfoTab
+		case Toggle:
+			return m.Market.toggleStar(m.Selected())
+		}
+		return None
 	}
 	if k == OrdersKey && (m.Page == Holdings || m.Page == Cash || m.Page == Instrument) {
 		m.Book = Book{Mode: OrderList}
@@ -255,6 +300,9 @@ func (m *Model) HandleAt(k Key, now time.Time) Effect {
 		case Instrument:
 			if m.Enlarged {
 				m.Enlarged = false
+			} else if m.MarketCard() {
+				m.Market.Card = domain.Listing{}
+				m.Page = Market
 			} else {
 				m.Page = Holdings
 			}
@@ -303,11 +351,34 @@ func (m *Model) HandleAt(k Key, now time.Time) Effect {
 			case Toggle:
 				return m.openTicket(order.Buy)
 			case ActionY:
+				if m.MarketCard() {
+					q := m.Current().Position.Quantity
+					if q == nil || q.IsZero() {
+						return None
+					}
+				}
 				return m.openTicket(order.Sell)
 			case Prev:
 				m.Line = !m.Line
 				return None
+			case Next:
+				m.Info, m.InfoTab = true, 0
+				m.Market.Notice = ""
+				return None
 			}
+		}
+		if m.MarketCard() && (k == Refresh || m.Enlarged && (k == Next || k == Prev)) {
+			return None
+		}
+		if m.Page == Holdings && k == ActionY && m.Error == "" {
+			m.Page = Market
+			w := &m.Market
+			w.Notice = ""
+			if w.Catalog == nil && !w.Loading {
+				w.Loading, w.Error = true, ""
+				return FetchMarket
+			}
+			return None
 		}
 		if k == Refresh {
 			m.Clear()

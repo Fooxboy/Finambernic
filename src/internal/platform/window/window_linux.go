@@ -211,7 +211,7 @@ func (s *sdl) openPad() (raw bool, closePad func()) {
 
 // Run presents an opaque 640×480 RGBA buffer. SDL owns its copy of the
 // pixels after UpdateTexture, so idle frames do not require a redraw.
-func Run(frame func([]Key) (*image.RGBA, bool)) error {
+func Run(frame func([]Key) (*image.RGBA, bool), _ func() bool) error {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	lib, err := purego.Dlopen("libSDL2-2.0.so.0", purego.RTLD_NOW|purego.RTLD_LOCAL)

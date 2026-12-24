@@ -75,7 +75,19 @@ func TestLiveOrderPreview(t *testing.T) {
 		}
 		term.frame([]app.Key{app.Accept})
 		for _, side := range []app.Key{app.Toggle, app.ActionY} {
+			direction := order.Buy
+			if side == app.ActionY {
+				direction = order.Sell
+			}
+			access := order.TradeAccess(m.Current(), direction)
 			term.frame([]app.Key{side})
+			if access != order.AccessAllowed {
+				if m.Ticket.Active() || term.pending.result != nil {
+					t.Fatal("portfolio opened a draft without confirmed access")
+				}
+				t.Log("operation unavailable before opening draft, buy:", direction == order.Buy)
+				continue
+			}
 			await(func() bool { return !m.Ticket.Loading() })
 			if conn.session.ReadOnly {
 				if m.Ticket.Stage != app.OrderBlocked {

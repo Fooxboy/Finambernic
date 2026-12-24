@@ -8,6 +8,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/Fooxboy/Finambernic/src/internal/app"
 	"golang.org/x/sys/windows"
 )
 
@@ -15,16 +16,17 @@ var (
 	user32 = windows.NewLazySystemDLL("user32.dll")
 	gdi32  = windows.NewLazySystemDLL("gdi32.dll")
 
-	defWindowProc   = user32.NewProc("DefWindowProcW")
-	getMessage      = user32.NewProc("GetMessageW")
-	dispatchMessage = user32.NewProc("DispatchMessageW")
-	invalidateRect  = user32.NewProc("InvalidateRect")
-	getClientRect   = user32.NewProc("GetClientRect")
-	beginPaint      = user32.NewProc("BeginPaint")
-	endPaint        = user32.NewProc("EndPaint")
-	stretchDIBits   = gdi32.NewProc("StretchDIBits")
-	setStretchMode  = gdi32.NewProc("SetStretchBltMode")
-	setBrushOrigin  = gdi32.NewProc("SetBrushOrgEx")
+	defWindowProc    = user32.NewProc("DefWindowProcW")
+	getMessage       = user32.NewProc("GetMessageW")
+	dispatchMessage  = user32.NewProc("DispatchMessageW")
+	translateMessage = user32.NewProc("TranslateMessage")
+	invalidateRect   = user32.NewProc("InvalidateRect")
+	getClientRect    = user32.NewProc("GetClientRect")
+	beginPaint       = user32.NewProc("BeginPaint")
+	endPaint         = user32.NewProc("EndPaint")
+	stretchDIBits    = gdi32.NewProc("StretchDIBits")
+	setStretchMode   = gdi32.NewProc("SetStretchBltMode")
+	setBrushOrigin   = gdi32.NewProc("SetBrushOrgEx")
 )
 
 // Native WNDCLASSW, MSG, PAINTSTRUCT and BITMAPINFOHEADER layouts.
@@ -78,7 +80,17 @@ var virtualKeys = map[uintptr]Key{
 type desktop struct {
 	keys   []Key
 	pixels []byte
+	search func() bool
 }
+
+// While typing a query, X/Y/Q/E/O/R are text, never trading shortcuts.
+var searchKeys = map[uintptr]Key{
+	0x26: Up, 0x28: Down, 0x25: Left, 0x27: Right,
+	0x0d: ActionY, 0x1b: Back, 0x08: Toggle, 0x09: Accept,
+	0x70: Help, 0x71: Prev, 0x72: Next,
+}
+
+func (d *desktop) typing() bool { return d.search != nil && d.search() }
 
 func (d *desktop) proc(hwnd, msg, wp, lp uintptr) uintptr {
 	switch msg {
@@ -86,9 +98,18 @@ func (d *desktop) proc(hwnd, msg, wp, lp uintptr) uintptr {
 		d.keys = append(d.keys, Close)
 		return 0
 	case 0x0100: // WM_KEYDOWN, bit 30 marks repeats
-		key, ok := virtualKeys[wp]
+		keys := virtualKeys
+		if d.typing() {
+			keys = searchKeys
+		}
+		key, ok := keys[wp]
 		if ok && (lp&(1<<30) == 0 || key == Up || key == Down || key == Left || key == Right) {
 			d.keys = append(d.keys, key)
+		}
+		return 0
+	case 0x0102: // WM_CHAR, translated only for the public instrument search.
+		if d.typing() && wp >= 32 && wp <= 0xffff {
+			d.keys = append(d.keys, app.TextStart+Key(wp))
 		}
 		return 0
 	case 0x0101, 0x0105: // WM_KEYUP, WM_SYSKEYUP (Alt pressed after Enter)
@@ -176,7 +197,7 @@ func initialBounds() windows.Rect {
 
 // Run owns a single Win32 thread and drives frame from a 30ms timer. A nil
 // image keeps the current pixels. Returning true ends the message loop.
-func Run(frame func([]Key) (*image.RGBA, bool)) error {
+func Run(frame func([]Key) (*image.RGBA, bool), search func() bool) error {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	aware := user32.NewProc("SetThreadDpiAwarenessContext")
@@ -189,7 +210,7 @@ func Run(frame func([]Key) (*image.RGBA, bool)) error {
 	if err := windows.GetModuleHandleEx(windows.GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, nil, &instance); err != nil {
 		return err
 	}
-	d := &desktop{pixels: make([]byte, frameWidth*frameHeight*4)}
+	d := &desktop{pixels: make([]byte, frameWidth*frameHeight*4), search: search}
 	// NewCallback retains the receiver for the lifetime of the process.
 	defer func() { clear(d.pixels); *d = desktop{} }()
 	title, _ := windows.UTF16PtrFromString("Finambernic")
@@ -224,6 +245,9 @@ func Run(frame func([]Key) (*image.RGBA, bool)) error {
 			return nil
 		}
 		if msg.hwnd != hwnd || msg.id != 0x0113 || msg.wparam != 1 { // WM_TIMER
+			if msg.hwnd == hwnd && msg.id == 0x0100 && d.typing() {
+				translateMessage.Call(uintptr(unsafe.Pointer(&msg)))
+			}
 			dispatchMessage.Call(uintptr(unsafe.Pointer(&msg)))
 			continue
 		}

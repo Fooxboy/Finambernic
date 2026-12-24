@@ -266,6 +266,14 @@ func (p *Renderer) orderHint(y, size int, c color.RGBA, message string) {
 	p.label(24, y, size, 592, c, message)
 }
 
+func displaySymbol(s string) string {
+	ticker, venue := domain.SplitSymbol(s)
+	if venue == "" {
+		return ticker
+	}
+	return ticker + " · " + venue
+}
+
 func (p *Renderer) orderHeader(m *app.Model) color.RGBA {
 	t := &m.Ticket
 	heading, arrow, accent, bg := orderSide(t.Draft.Side)
@@ -273,7 +281,7 @@ func (p *Renderer) orderHeader(m *app.Model) color.RGBA {
 	p.round(20, 13, 27, 27, 7, accent)
 	p.text(33-p.width(-20, arrow)/2, 33, -20, bg, arrow)
 	p.text(56, 35, -24, accent, heading)
-	symbol := strings.Replace(t.Draft.Symbol, "@", " · ", 1)
+	symbol := displaySymbol(t.Draft.Symbol)
 	p.number(186, 34, -20, 187, false, ink, symbol)
 	p.orderAccount(m)
 	p.box(20, 50, 600, 1, edge)

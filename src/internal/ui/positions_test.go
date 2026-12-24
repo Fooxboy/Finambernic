@@ -26,6 +26,7 @@ func TestTradeButtonLoadingDots(t *testing.T) {
 	m.Portfolio.Rows = []portfolio.Row{{
 		Position: domain.Position{Symbol: sym},
 		Asset:    domain.Asset{Symbol: sym, Type: "STOCK", PriceCost: "1", QuoteCurrency: "RUB"},
+		Params:   domain.AssetParams{Symbol: sym, AccountID: "one", IsTradable: new(true), Longable: &domain.TradeAvailability{Status: "AVAILABLE"}},
 	}}
 	if !Animating(&m) {
 		t.Fatal("trade prices should animate independently of the chart")

@@ -165,7 +165,7 @@ func TestSDLSoftwareRenderer(t *testing.T) {
 			}
 			return nil, true
 		}
-	})
+	}, nil)
 	if err != nil || n != 4 {
 		t.Fatalf("rendered %d frames, error %v", n, err)
 	}

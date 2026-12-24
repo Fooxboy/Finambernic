@@ -93,11 +93,16 @@ func (s *fakeTrader) CancelOrder(_ context.Context, account, id string) (order.S
 
 func reviewTicket(t *testing.T, src *fakeTrader) app.Ticket {
 	t.Helper()
-	snap := orderData(t.Context(), src, "first", "S@X")
+	return reviewSide(t, src, order.Buy, false)
+}
+
+func reviewSide(t *testing.T, src *fakeTrader, side order.Side, fromMarket bool) app.Ticket {
+	t.Helper()
+	snap := readOrderData(t.Context(), src, "first", "S@X", fromMarket && side == order.Buy)
 	if snap.message != "" {
 		t.Fatal(snap.message)
 	}
-	ticket := app.Ticket{Stage: app.LoadingOrder, Draft: order.Draft{Symbol: "S@X", Side: order.Buy}}
+	ticket := app.Ticket{Stage: app.LoadingOrder, FromMarket: fromMarket, Draft: order.Draft{Symbol: "S@X", Side: side}}
 	ticket.SetSnapshot(snap.row, snap.funds, time.Now())
 	if ticket.Stage != app.EditOrder {
 		t.Fatal(ticket.Message)
@@ -109,6 +114,52 @@ func reviewTicket(t *testing.T, src *fakeTrader) app.Ticket {
 		t.Fatal(ticket.Message)
 	}
 	return ticket
+}
+
+func TestSubmitRechecksAccessAfterReview(t *testing.T) {
+	available := &domain.TradeAvailability{Status: "AVAILABLE"}
+	denied := &domain.TradeAvailability{Status: "ACCOUNT_NOT_APPROVED"}
+	for _, tc := range []struct {
+		name     string
+		side     order.Side
+		tradable *bool
+		longable *domain.TradeAvailability
+		allow    bool
+	}{
+		{"missing purchase permission", order.Buy, new(true), nil, false},
+		{"purchase denied on account", order.Buy, new(true), denied, false},
+		{"purchase disabled", order.Buy, new(true), &domain.TradeAvailability{Status: "NOT_AVAILABLE"}, false},
+		{"purchase temporarily disabled", order.Buy, new(true), &domain.TradeAvailability{Status: "AVAILABLE", HaltedDays: 1}, false},
+		{"unknown purchase status", order.Buy, new(true), &domain.TradeAvailability{Status: "UNKNOWN"}, false},
+		{"purchase with trading disabled", order.Buy, new(false), available, false},
+		{"purchase with trading unknown", order.Buy, nil, available, false},
+		{"sale with trading disabled", order.Sell, new(false), available, false},
+		{"sale with trading unknown", order.Sell, nil, available, false},
+		{"sale with purchases denied", order.Sell, new(true), denied, true},
+		{"sale with purchases unknown", order.Sell, new(true), nil, true},
+		{"approved purchase", order.Buy, new(true), available, true},
+	} {
+		for _, path := range []string{"portfolio", "market"} {
+			t.Run(path+"/"+tc.name, func(t *testing.T) {
+				src, j := sampleTrader(), testJournal(t)
+				if path == "market" && tc.side == order.Buy {
+					src.account.Positions = nil
+				}
+				ticket := reviewSide(t, src, tc.side, path == "market")
+				// Replace the broker's reply without touching the previously approved snapshot.
+				src.params.IsTradable, src.params.Longable = tc.tradable, tc.longable
+				result := submit(t.Context(), src, j, "first", ticket)
+				if tc.allow {
+					if result.notSent || result.message != "" || len(src.placed) != 1 || src.placed[0].Side != tc.side {
+						t.Fatalf("expected one permitted order, writes=%d: %s", len(src.placed), result.message)
+					}
+				} else if !result.notSent || result.message == "" || len(src.placed) != 0 {
+					t.Fatalf("expected rejection before PlaceOrder, writes=%d", len(src.placed))
+				}
+				journalEntries(t, j, "first", 0)
+			})
+		}
+	}
 }
 
 func TestSubmitReviewedTerms(t *testing.T) {

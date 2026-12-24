@@ -16,9 +16,10 @@ func share() portfolio.Row {
 		Position: domain.Position{Symbol: symbol, Quantity: dec("20"), CurrentPrice: dec("30")},
 		Asset: domain.Asset{Symbol: symbol, Type: "EQUITIES", QuoteCurrency: "RUB",
 			PriceCost: "1.0000000000000002", MinStep: 5, Decimals: 2, LotSize: dec("100")},
-		Params: domain.AssetParams{Symbol: symbol, AccountID: "test", TradeLotSize: 10, PriceType: "POSITIVE"},
-		Quote:  domain.Quote{Symbol: symbol, Bid: dec("32.35"), Ask: dec("32.45"), Last: dec("32.4")},
-		Price:  dec("32.4"), Currency: "RUB",
+		Params: domain.AssetParams{Symbol: symbol, AccountID: "test", TradeLotSize: 10, PriceType: "POSITIVE",
+			IsTradable: new(true), Longable: &domain.TradeAvailability{Status: "AVAILABLE"}},
+		Quote: domain.Quote{Symbol: symbol, Bid: dec("32.35"), Ask: dec("32.45"), Last: dec("32.4")},
+		Price: dec("32.4"), Currency: "RUB",
 	}
 }
 

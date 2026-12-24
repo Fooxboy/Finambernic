@@ -72,7 +72,8 @@ func readOnlyUnary(ctx context.Context, method string, req, reply any, cc *grpc.
 		accounts.AccountsService_GetAccount_FullMethodName,
 		accounts.AccountsService_Transactions_FullMethodName, accounts.AccountsService_Trades_FullMethodName,
 		orders.OrdersService_GetOrders_FullMethodName, orders.OrdersService_GetOrder_FullMethodName,
-		assets.AssetsService_Clock_FullMethodName, assets.AssetsService_GetAsset_FullMethodName,
+		assets.AssetsService_Clock_FullMethodName, assets.AssetsService_Assets_FullMethodName,
+		assets.AssetsService_GetAsset_FullMethodName, assets.AssetsService_AllAssets_FullMethodName,
 		assets.AssetsService_GetAssetParams_FullMethodName, assets.AssetsService_Schedule_FullMethodName,
 		marketdata.MarketDataService_LastQuote_FullMethodName, marketdata.MarketDataService_Bars_FullMethodName:
 		return invoke(ctx, method, req, reply, cc, opts...)

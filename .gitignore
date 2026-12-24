@@ -6,6 +6,7 @@
 finam.txt
 accounts.json
 pending-orders/
+watchlists/
 private/
 *.secret
 *.key

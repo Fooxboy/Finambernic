@@ -23,7 +23,7 @@ func marginReview(t *testing.T, kind order.Kind) (*fakeTrader, app.Ticket) {
 	src.params.LongRiskRate = new(domain.Decimal("50"))
 	src.params.LongInitialMargin = &domain.Money{Currency: "RUB", Units: 110, Nanos: 600_000_000}
 
-	snap := orderData(t.Context(), src, "first", "S@X")
+	snap := readOrderData(t.Context(), src, "first", "S@X", false)
 	if snap.message != "" {
 		t.Fatal(snap.message)
 	}

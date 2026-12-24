@@ -162,14 +162,19 @@ func checkPurchase(t app.Ticket, row portfolio.Row, e order.Estimate, funds orde
 // preflight is read-only. Revalidate the exact frozen intent; a changed
 // position, tick or lot must never silently rewrite the command.
 func preflight(ctx context.Context, src tradeReader, t app.Ticket, c order.Command) string {
-	if c.Validate() != nil || t.Row.Params.AccountID != c.AccountID {
+	if c.Validate() != nil || t.Row.Params.AccountID != c.AccountID || c.Side != t.Draft.Side || c.Symbol != t.Draft.Symbol {
 		return "Некорректная заявка."
 	}
-	snap := orderData(ctx, src, c.AccountID, c.Symbol)
+	snap := readOrderData(ctx, src, c.AccountID, c.Symbol, t.FromMarket && c.Side == order.Buy)
 	if snap.message != "" {
 		return snap.message
 	}
 	row := snap.row
+	// Use the latest account-specific permission for the command, even
+	// when buying a new position with cash from the market browser.
+	if err := order.CheckAccess(row, c.Side); err != nil {
+		return err.Error()
+	}
 	if row.Params.TradeLotSize != t.Row.Params.TradeLotSize || row.Asset.QuoteCurrency != t.Row.Asset.QuoteCurrency || row.Asset.ID != t.Row.Asset.ID {
 		return "Условия торговли изменились. Проверьте заявку заново."
 	}
@@ -180,13 +185,7 @@ func preflight(ctx context.Context, src tradeReader, t app.Ticket, c order.Comma
 	if e.Units != c.Units {
 		return "Изменился объём заявки."
 	}
-	if row.Params.IsTradable == nil {
-		return "Финам не подтвердил доступность торгов."
-	}
 	if c.Side == order.Buy {
-		if p := row.Params.Longable; p != nil && p.Status != "AVAILABLE" {
-			return "Покупка этой бумаги недоступна на счёте."
-		}
 		if msg := checkPurchase(t, row, e, snap.funds); msg != "" {
 			return msg
 		}

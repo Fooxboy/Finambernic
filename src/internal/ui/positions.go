@@ -8,6 +8,7 @@ import (
 
 	"github.com/Fooxboy/Finambernic/src/internal/app"
 	"github.com/Fooxboy/Finambernic/src/internal/domain"
+	"github.com/Fooxboy/Finambernic/src/internal/order"
 	"github.com/Fooxboy/Finambernic/src/internal/portfolio"
 )
 
@@ -301,7 +302,7 @@ func (p *Renderer) cash(m *app.Model) {
 }
 
 func (p *Renderer) instrument(m *app.Model) {
-	r := m.Portfolio.Rows[m.Index]
+	r := m.Current()
 	title, detail := cardLabels(r)
 	codeInDetail := isBond(r) || pendingCode(r)
 	if !codeInDetail && p.width(-24, title) > 242 {
@@ -313,7 +314,10 @@ func (p *Renderer) instrument(m *app.Model) {
 	}
 	p.head(m, title)
 	unit := priceUnit(r, r.Currency)
-	p.number(20, 88, -30, 266, false, ink, price(r.Price, unit))
+	if m.MarketCard() {
+		unit = marketUnit(r)
+	}
+	p.number(20, 88, -30, 266, false, ink, marketAmount(r.Price, unit, false))
 	if codeInDetail {
 		p.number(618, 84, 18, 321, true, muted, detail)
 	} else {
@@ -335,6 +339,9 @@ func (p *Renderer) instrument(m *app.Model) {
 	if unit == "%" {
 		at = "Снимок счёта · % от номинала · график МСК"
 	}
+	if r.Price == nil {
+		at = "Нет котировки · график МСК"
+	}
 	if r.FromQuote {
 		at = "Последняя сделка · график МСК"
 	}
@@ -354,12 +361,15 @@ func (p *Renderer) instrument(m *app.Model) {
 		p.text(37, y, 18, muted, "Загружаем свечи")
 		p.loadingDots(37+p.width(18, "Загружаем свечи")+29, y-4, m.Spinner, gold)
 	} else if h.Failed {
-		p.text(37, (139+y2)/2, 18, muted, "История недоступна · обновите портфель")
+		p.text(37, (139+y2)/2, 18, muted, "История недоступна · попробуйте позже")
 	} else {
 		bars := h.Bars[max(0, len(h.Bars)-56):]
 		chart(p.img, image.Rect(23, 145, 618, y2-6), bars, m.Line, func(x, y int, s string) { p.label(x, y, 14, 622-x, muted, s) })
 	}
-	if !m.Enlarged {
+	if !m.Enlarged && m.MarketCard() && r.Position.Quantity == nil {
+		p.quoteSummary(r)
+		p.tradeButtons(m, r)
+	} else if !m.Enlarged {
 		avg := price(r.Position.AveragePrice, priceUnit(r, r.Position.AveragePriceCurrency))
 		for i, d := range []struct {
 			name, value string
@@ -387,11 +397,17 @@ func (p *Renderer) instrument(m *app.Model) {
 		p.footer("↑ ↓", "Период", "X", mode, p.key("Enter", "A"), expand, p.key("Esc", "B"), "Назад")
 		return
 	}
-	p.footer("↑ ↓", "Период", p.key("Q", "L1"), mode, p.key("Enter", "A"), expand, p.key("Esc", "B"), "Назад", p.key("F1", "Start"), "Помощь")
+	p.footer("↑ ↓", "Период", p.key("Q", "L1"), mode, p.key("E", "R1"), "Инфо", p.key("Enter", "A"), expand, p.key("Esc", "B"), "Назад")
 }
 
 func showsTradeButtons(r portfolio.Row) bool {
-	return !isBond(r) && r.Asset.Option == nil && r.Asset.Future == nil
+	if r.Asset.Symbol == "" && r.Asset.Type != "" {
+		switch r.Asset.Type {
+		case "EQUITIES", "FUNDS", "ETF":
+			return true
+		}
+	}
+	return r.Asset.Type == "" && r.Asset.Option == nil && r.Asset.Future == nil && r.Asset.Bond == nil || portfolio.OrdinaryPrice(r.Asset)
 }
 
 func (p *Renderer) tradeButtons(m *app.Model, r portfolio.Row) {
@@ -401,14 +417,38 @@ func (p *Renderer) tradeButtons(m *app.Model, r portfolio.Row) {
 		return
 	}
 	for i, b := range []struct {
+		side        order.Side
 		key, action string
 		price       *domain.Decimal
 		fg, bg      color.RGBA
 	}{
-		{"X", "Купить", r.Quote.Ask, chartUp, rgb(0x123b32)},
-		{"Y", "Продать", r.Quote.Bid, chartDown, rgb(0x47242d)},
+		{order.Buy, "X", "Купить", r.Quote.Ask, chartUp, rgb(0x123b32)},
+		{order.Sell, "Y", "Продать", r.Quote.Bid, chartDown, rgb(0x47242d)},
 	} {
 		x := 16 + i*310
+		if i == 1 && m.MarketCard() && (r.Position.Quantity == nil || r.Position.Quantity.IsZero()) {
+			p.round(x, 376, 298, 49, 9, surface)
+			p.text(x+18, 407, 17, muted, "Нет бумаг для продажи")
+			continue
+		}
+		if access := order.TradeAccess(r, b.side); access != order.AccessAllowed {
+			p.round(x, 376, 298, 49, 9, surface)
+			side := "Покупка"
+			if b.side == order.Sell {
+				side = "Продажа"
+			}
+			switch {
+			case access == order.AccessDenied:
+				p.marketLock(x+26, 400)
+				p.text(x+47, 407, -17, muted, side+" недоступна")
+			case m.TradePricesLoading && (r.Asset.Symbol == "" || r.Params.Symbol == ""):
+				p.text(x+15, 407, 16, muted, side+" · проверка доступа")
+				p.loadingDots(x+260, 402, m.Spinner, gold)
+			default:
+				p.text(x+15, 407, 16, muted, side+" · доступ неизвестен")
+			}
+			continue
+		}
 		p.round(x, 376, 298, 49, 9, b.bg)
 		p.round(x+14, 387, 27, 27, 7, b.fg)
 		p.text(x+27-p.width(-17, b.key)/2, 407, -17, base, b.key)

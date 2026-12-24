@@ -76,15 +76,11 @@ func (d Draft) validate(row portfolio.Row) error {
 	if d.Side != Buy && d.Side != Sell || d.Kind < Limit || d.Kind > StopLimit {
 		return errors.New("Проверьте сторону и тип заявки.")
 	}
-	if !portfolio.OrdinaryPrice(row.Asset) {
-		return errors.New("Поддерживаются только акции и фонды с ценой за штуку.")
+	if err := CheckAccess(row, d.Side); err != nil {
+		return err
 	}
 	if row.Currency != "" && row.Currency != row.Asset.QuoteCurrency {
 		return errors.New("Валюты цены и инструмента различаются.")
-	}
-	// A missing is_tradable is an unknown decision, not a ban on estimating.
-	if row.Params.IsTradable != nil && !*row.Params.IsTradable {
-		return errors.New("Инструмент недоступен для торговли на этом счёте.")
 	}
 	if row.Params.TradeLotSize <= 0 {
 		return errors.New("Финам не указал размер торгового лота.")

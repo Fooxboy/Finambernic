@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/Fooxboy/Finambernic/src/internal/app"
+	"github.com/Fooxboy/Finambernic/src/internal/domain"
 	"github.com/Fooxboy/Finambernic/src/internal/order"
 )
 
@@ -251,7 +252,8 @@ func (t *terminal) applyBook(r bookReply, now time.Time) {
 			return
 		}
 		m.Ticket = app.Ticket{}
-		m.Page, m.Enlarged = app.Holdings, false
+		m.Page, m.Enlarged, m.Info = app.Holdings, false, false
+		m.Market.Card = domain.Listing{}
 		b.Show(r.state)
 		b.Updated = now
 		if r.message != "" {

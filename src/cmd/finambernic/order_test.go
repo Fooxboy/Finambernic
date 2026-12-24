@@ -48,14 +48,20 @@ func sampleOrderSource() testOrderSource {
 	return testOrderSource{
 		account: domain.Account{ID: "first", Positions: []domain.Position{{Symbol: symbol, Quantity: new(domain.Decimal("100"))}}, Cash: []domain.Money{{Currency: "USD", Units: 30}, {Currency: "RUB", Units: 1100}}},
 		asset:   domain.Asset{Symbol: symbol, Type: "EQUITIES", QuoteCurrency: "RUB", PriceCost: "1", MinStep: 1, Decimals: 2},
-		params:  domain.AssetParams{Symbol: symbol, AccountID: "first", IsTradable: new(true), TradeLotSize: 10},
+		params:  domain.AssetParams{Symbol: symbol, AccountID: "first", IsTradable: new(true), Longable: &domain.TradeAvailability{Status: "AVAILABLE"}, TradeLotSize: 10},
 		quote:   domain.Quote{Symbol: symbol, Ask: new(domain.Decimal("22.15")), Bid: new(domain.Decimal("22.10"))},
 	}
 }
 
+func (s *testOrderSource) portfolio() portfolio.Portfolio {
+	return portfolio.Build(s.account, map[string]portfolio.Instrument{
+		s.asset.Symbol: {Asset: s.asset, Params: s.params, Quote: s.quote},
+	})
+}
+
 func TestOrderSnapshot(t *testing.T) {
 	s := sampleOrderSource()
-	read := func(s testOrderSource) orderSnapshot { return orderData(t.Context(), &s, "first", "S@X") }
+	read := func(s testOrderSource) orderSnapshot { return readOrderData(t.Context(), &s, "first", "S@X", false) }
 	ok := read(s)
 	if ok.message != "" || ok.funds.Cash == nil || *ok.funds.Cash != "1100" || ok.row.Params.AccountID != "first" || *ok.row.Lots != "10" {
 		t.Fatal("wrong currency, account or instrument")
@@ -87,7 +93,7 @@ func TestOrderLoadCancel(t *testing.T) {
 	s := sampleOrderSource()
 	m := &term.model
 	m.Page = app.Instrument
-	m.Portfolio = portfolio.Build(s.account, nil)
+	m.Portfolio = s.portfolio()
 	if m.Handle(app.ActionY) != app.FetchOrder {
 		t.Fatal("sell not requested")
 	}

@@ -62,7 +62,7 @@ func (p *Renderer) orderBook(m *app.Model) {
 		p.text(24, 199, -29, ink, msg)
 		p.progress(24, 227, 592, m.Spinner)
 		p.text(24, 272, 18, muted, "Ждём ответ Финама. Оставьте приложение открытым.")
-		p.label(24, 322, -18, 592, gold, strings.Replace(s.Symbol, "@", " · ", 1))
+		p.label(24, 322, -18, 592, gold, displaySymbol(s.Symbol))
 		return
 	}
 	if b.Unknown {
@@ -128,7 +128,7 @@ func (p *Renderer) orderList(m *app.Model) {
 	for i := start; i < min(n, start+app.PageSize); i++ {
 		s, y := b.Rows[i], 130+66*(i-start)
 		p.selection(y, 61, i == b.Index)
-		ticker, _, _ := strings.Cut(s.Symbol, "@")
+		ticker, _ := domain.SplitSymbol(s.Symbol)
 		side, arrow, accent, _ := orderSide(s.Side)
 		p.label(30, y+25, -19, 131, ink, ticker)
 		if !s.At.IsZero() {
@@ -163,7 +163,7 @@ func (p *Renderer) orderDetail(s order.State) {
 	side, arrow, accent, bg := orderSide(s.Side)
 	p.round(16, 55, 608, 65, 10, bg)
 	p.text(32, 82, -19, accent, arrow+" "+side)
-	p.number(167, 82, -19, 217, false, ink, strings.Replace(s.Symbol, "@", " · ", 1))
+	p.number(167, 82, -19, 217, false, ink, displaySymbol(s.Symbol))
 	status, fg := bookStatus(s)
 	p.number(607, 82, -17, 208, true, fg, status)
 	p.text(32, 106, 16, muted, orderType(s.Kind))

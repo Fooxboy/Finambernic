@@ -106,6 +106,7 @@ func TestScreens(t *testing.T) {
 		m.Portfolio.Rows = append(m.Portfolio.Rows, portfolio.Row{
 			Ticker: name, Venue: "MISX", Name: issuer, Currency: "RUB", Price: n, Lots: new(domain.Decimal("2")), Value: new(domain.Decimal([]string{"6202", "2546.74", "12462", "927.6"}[i])),
 			Asset:    domain.Asset{Symbol: sym, Type: "EQUITIES", QuoteCurrency: "RUB", PriceCost: "1"},
+			Params:   domain.AssetParams{Symbol: sym, AccountID: "one", IsTradable: new(true), Longable: &domain.TradeAvailability{Status: "AVAILABLE"}},
 			Position: domain.Position{Symbol: sym, Quantity: new(domain.Decimal([]string{"20", "20", "2", "20"}[i])), CurrentPrice: n, CurrentPriceCurrency: "RUB", AveragePrice: new(domain.Decimal([]string{"300.13", "132.337", "6611", "67.782"}[i])), AveragePriceCurrency: "RUB", DailyPnL: pnl, UnrealizedPnL: new(domain.Decimal([]string{"199.40", "-100", "-760", "-428.04"}[i]))},
 		})
 		var bars []domain.Candle

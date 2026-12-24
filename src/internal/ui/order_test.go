@@ -58,7 +58,7 @@ func TestOrderScreens(t *testing.T) {
 	now := time.Date(2026, 1, 1, 12, 30, 7, 0, time.UTC)
 	row := portfolio.Row{
 		Asset:    domain.Asset{Symbol: symbol, QuoteCurrency: "RUB", Type: "EQUITIES", PriceCost: "1", Decimals: 2, MinStep: 1},
-		Params:   domain.AssetParams{Symbol: symbol, AccountID: "example", IsTradable: new(true), TradeLotSize: 10},
+		Params:   domain.AssetParams{Symbol: symbol, AccountID: "example", IsTradable: new(true), TradeLotSize: 10, Longable: &domain.TradeAvailability{Status: "AVAILABLE"}},
 		Position: domain.Position{Symbol: symbol, Quantity: new(domain.Decimal("70"))},
 		Quote:    domain.Quote{Symbol: symbol, Timestamp: now, Bid: new(domain.Decimal("32.44")), Ask: new(domain.Decimal("32.45")), Last: new(domain.Decimal("32.45"))},
 		Lots:     new(domain.Decimal("7")),

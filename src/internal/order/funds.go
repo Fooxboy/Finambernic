@@ -37,8 +37,7 @@ func FundsFor(a domain.Account, row portfolio.Row) Funds {
 
 func marginRequirement(row portfolio.Row) *big.Rat {
 	p := row.Params
-	if !portfolio.OrdinaryPrice(row.Asset) || row.Asset.QuoteCurrency != "RUB" ||
-		p.IsTradable == nil || !*p.IsTradable || p.Longable == nil || p.Longable.Status != "AVAILABLE" ||
+	if BuyAccess(row) != AccessAllowed || row.Asset.QuoteCurrency != "RUB" ||
 		p.LongInitialMargin == nil || p.LongInitialMargin.Currency != "RUB" || positive(p.LongRiskRate) == nil {
 		return nil
 	}

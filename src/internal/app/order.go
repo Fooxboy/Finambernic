@@ -28,6 +28,7 @@ type Ticket struct {
 	Draft                     order.Draft
 	Row                       portfolio.Row
 	UseMargin, CheckMargin    bool
+	FromMarket                bool
 	CheckedAt                 time.Time
 	Message                   string
 	CheckPrice                bool
@@ -43,7 +44,11 @@ func (t *Ticket) Active() bool  { return t.Stage != 0 }
 func (t *Ticket) Loading() bool { return t.Stage == LoadingOrder || t.Stage == CheckingOrder }
 
 func (m *Model) openTicket(side order.Side) Effect {
-	m.Ticket = Ticket{Stage: LoadingOrder, Draft: order.Draft{Symbol: m.Selected(), Side: side}}
+	r := m.Current()
+	if r.Position.Symbol != m.Selected() || order.TradeAccess(r, side) != order.AccessAllowed {
+		return None
+	}
+	m.Ticket = Ticket{Stage: LoadingOrder, FromMarket: m.MarketCard(), Draft: order.Draft{Symbol: m.Selected(), Side: side}}
 	return FetchOrder
 }
 
@@ -70,6 +75,10 @@ func (t *Ticket) SetSnapshot(row portfolio.Row, funds order.Funds, now time.Time
 	}
 	if row.Position.Symbol != t.Draft.Symbol || row.Params.AccountID == "" {
 		t.Block("Данные инструмента изменились. Откройте заявку заново.")
+		return
+	}
+	if err := order.CheckAccess(row, t.Draft.Side); err != nil {
+		t.Block(err.Error())
 		return
 	}
 	first := t.Stage == LoadingOrder
@@ -202,9 +211,6 @@ func (t Ticket) Warning() string {
 			return err.Error()
 		}
 	}
-	if t.Row.Params.IsTradable == nil {
-		return "Финам не подтвердил доступность торгов."
-	}
 	if t.Draft.Kind == order.Stop {
 		return "Оценка по стоп-цене. Исполнение по рынку может отличаться."
 	}
@@ -254,7 +260,7 @@ func (t *Ticket) handle(k Key) Effect {
 	switch t.Stage {
 	case OrderBlocked:
 		if k == Toggle {
-			*t = Ticket{Stage: LoadingOrder, Draft: order.Draft{Side: t.Draft.Side, Symbol: t.Draft.Symbol}}
+			*t = Ticket{Stage: LoadingOrder, FromMarket: t.FromMarket, Draft: order.Draft{Side: t.Draft.Side, Symbol: t.Draft.Symbol}}
 			return FetchOrder
 		}
 	case EditDigits:

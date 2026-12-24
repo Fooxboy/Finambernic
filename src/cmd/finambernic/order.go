@@ -29,7 +29,7 @@ type orderSnapshot struct {
 	denied  bool
 }
 
-func orderData(ctx context.Context, src orderSource, account, symbol string) orderSnapshot {
+func readOrderData(ctx context.Context, src orderSource, account, symbol string, allowNewPosition bool) orderSnapshot {
 	if err := src.CheckTradeAccess(ctx, account); err != nil {
 		switch {
 		case errors.Is(err, finam.ErrTradingDenied):
@@ -68,15 +68,20 @@ func orderData(ctx context.Context, src orderSource, account, symbol string) ord
 	case quoteErr != nil || item.Quote.Symbol != symbol:
 		return orderSnapshot{message: "Не удалось обновить котировку. Проверьте подключение."}
 	}
-	for _, p := range a.Positions {
-		if p.Symbol != symbol {
-			continue
+	if !allowNewPosition {
+		held := false
+		for _, p := range a.Positions {
+			if p.Symbol == symbol {
+				held = true
+				break
+			}
 		}
-		a.Positions = []domain.Position{p}
-		row := portfolio.Build(a, map[string]portfolio.Instrument{symbol: item}).Rows[0]
-		return orderSnapshot{row: row, funds: order.FundsFor(a, row)}
+		if !held {
+			return orderSnapshot{message: "В обновлённом портфеле этой позиции нет."}
+		}
 	}
-	return orderSnapshot{message: "В обновлённом портфеле этой позиции нет."}
+	row := portfolio.MarketRow(a, domain.Listing{Symbol: symbol}, item)
+	return orderSnapshot{row: row, funds: order.FundsFor(a, row)}
 }
 
 // Each load owns its mailbox. A late reply cannot reach another draft.
@@ -109,7 +114,8 @@ func (t *terminal) startOrder(src orderSource, id string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	result := make(chan orderSnapshot, 1)
 	t.pending = orderLoad{account: t.model.Account, symbol: symbol, cancel: cancel, result: result}
-	go func() { result <- orderData(ctx, src, id, symbol) }()
+	allowNew := t.model.MarketCard() && t.model.Ticket.FromMarket && t.model.Ticket.Draft.Side == order.Buy
+	go func() { result <- readOrderData(ctx, src, id, symbol, allowNew) }()
 }
 
 func (t *terminal) pollOrder(now time.Time) {

@@ -3,7 +3,27 @@ package window
 import (
 	"slices"
 	"testing"
+
+	"github.com/Fooxboy/Finambernic/src/internal/app"
 )
+
+func TestWindowsMarketText(t *testing.T) {
+	d := desktop{search: func() bool { return true }}
+	for _, ch := range "QEYXOЯ9" {
+		d.proc(0, 0x0100, uintptr(ch), 0)
+		d.proc(0, 0x0102, uintptr(ch), 0)
+	}
+	d.proc(0, 0x0100, 0x08, 0)
+	d.proc(0, 0x0100, 0x0d, 0)
+	var want []Key
+	for _, ch := range "QEYXOЯ9" {
+		want = append(want, app.TextStart+Key(ch))
+	}
+	want = append(want, Toggle, ActionY)
+	if !slices.Equal(d.keys, want) {
+		t.Fatalf("text leaked shortcuts: %v", d.keys)
+	}
+}
 
 func TestWindowsInput(t *testing.T) {
 	var d desktop

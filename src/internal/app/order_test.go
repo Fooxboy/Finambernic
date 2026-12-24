@@ -15,9 +15,83 @@ func ticketModel() Model {
 		Position: domain.Position{Symbol: sym, Quantity: new(domain.Decimal("40"))},
 		Quote:    domain.Quote{Symbol: sym, Timestamp: time.Unix(400, 0), Bid: new(domain.Decimal("42.15")), Ask: new(domain.Decimal("42.20"))},
 		Asset:    domain.Asset{Symbol: sym, Type: "EQUITIES", PriceCost: "1", QuoteCurrency: "RUB", Decimals: 2, MinStep: 5},
-		Params:   domain.AssetParams{Symbol: sym, AccountID: "one", IsTradable: new(true), TradeLotSize: 10},
+		Params:   domain.AssetParams{Symbol: sym, AccountID: "one", IsTradable: new(true), TradeLotSize: 10, Longable: &domain.TradeAvailability{Status: "AVAILABLE"}},
 	}
 	return Model{Page: Instrument, Period: 1, Portfolio: portfolio.Portfolio{Rows: []portfolio.Row{row}}}
+}
+
+func TestCardBlocksUnconfirmedPurchase(t *testing.T) {
+	for _, path := range []string{"portfolio", "market"} {
+		t.Run(path, func(t *testing.T) {
+			for _, long := range []*domain.TradeAvailability{nil, {Status: "ACCOUNT_NOT_APPROVED"}, {Status: "NOT_AVAILABLE"}, {Status: "UNKNOWN"}} {
+				m := ticketModel()
+				r := m.Current()
+				r.Params.Longable = long
+				if path == "market" {
+					m.Market.Card = domain.Listing{Symbol: r.Position.Symbol}
+					m.Market.Rows = map[string]portfolio.Row{r.Position.Symbol: r}
+				} else {
+					m.Portfolio.Rows[0] = r
+				}
+				press(t, &m, Toggle, None, Instrument)
+				if m.Ticket.Active() {
+					t.Fatal("blocked X created a ticket")
+				}
+				press(t, &m, Next, None, Instrument)
+				press(t, &m, Toggle, SaveMarket, Instrument)
+				if !m.Market.Starred(r.Position.Symbol) {
+					t.Fatal("blocked instrument cannot be starred")
+				}
+				press(t, &m, Back, None, Instrument)
+				press(t, &m, ActionY, FetchOrder, Instrument)
+				m.Ticket.SetSnapshot(r, order.Funds{}, time.Now())
+				if m.Ticket.Stage != EditOrder || m.Ticket.Draft.Side != order.Sell {
+					t.Fatal("long restriction prevented sale")
+				}
+			}
+		})
+	}
+	m := ticketModel()
+	m.Portfolio.Rows[0].Params.IsTradable = nil
+	press(t, &m, Toggle, None, Instrument)
+	press(t, &m, ActionY, None, Instrument)
+	m.Portfolio.Rows[0].Params.IsTradable = new(false)
+	press(t, &m, Toggle, None, Instrument)
+	press(t, &m, ActionY, None, Instrument)
+	if m.Ticket.Active() {
+		t.Fatal("unconfirmed trading created a ticket")
+	}
+}
+
+func TestPermissionChangeWhileConfirming(t *testing.T) {
+	m := ticketModel()
+	r := m.Current()
+	funds := order.Funds{Cash: new(domain.Decimal("1000"))}
+	now := time.Now()
+	press(t, &m, Toggle, FetchOrder, Instrument)
+	m.Ticket.SetSnapshot(r, funds, now)
+	press(t, &m, Toggle, FetchOrder, Instrument)
+	revoked := r
+	revoked.Params.Longable = nil
+	m.Ticket.SetSnapshot(revoked, funds, now)
+	if m.Ticket.Stage != OrderBlocked {
+		t.Fatal("new snapshot allowed review without approval")
+	}
+	press(t, &m, Back, None, Instrument)
+	press(t, &m, Toggle, FetchOrder, Instrument)
+	m.Ticket.SetSnapshot(r, funds, now)
+	press(t, &m, Toggle, FetchOrder, Instrument)
+	m.Ticket.SetSnapshot(r, funds, now)
+	m.HandleAt(Right, now)
+	m.HandleAt(Accept, now)
+	if !m.Hold.Armed || m.Ticket.Stage != ReviewOrder {
+		t.Fatal("hold not started")
+	}
+	m.SetPortfolio(portfolio.Portfolio{Rows: []portfolio.Row{revoked}})
+	m.SetPortfolio(portfolio.Portfolio{Rows: []portfolio.Row{r}})
+	if m.Hold != (Hold{}) || m.Ticket.Stage != OrderBlocked || m.Ticket.Message == "" {
+		t.Fatal("access change left the review armed")
+	}
 }
 
 func TestDraftFlow(t *testing.T) {
