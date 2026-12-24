@@ -1,0 +1,117 @@
+package ui
+
+import (
+	"image"
+	"image/png"
+	"math"
+	"os"
+	"path/filepath"
+	"strconv"
+	"testing"
+	"time"
+
+	"github.com/Fooxboy/Finambernic/src/internal/app"
+	"github.com/Fooxboy/Finambernic/src/internal/domain"
+	"github.com/Fooxboy/Finambernic/src/internal/portfolio"
+)
+
+func TestAccountAmount(t *testing.T) {
+	card := app.AccountCard{EquityCurrency: "RUB"}
+	if accountAmount(card) != "—" {
+		t.Fatal("absent equity must have no currency suffix")
+	}
+	card.Equity = new(domain.Decimal("0"))
+	if accountAmount(card) != "0,00 ₽" {
+		t.Fatal("missing ruble sign on zero equity")
+	}
+	card.EquityCurrency = ""
+	if accountAmount(card) != "0,00" {
+		t.Fatal("unidentified equity currency labeled as rubles")
+	}
+}
+
+// UI test data is never linked into the executable.
+func TestScreens(t *testing.T) {
+	r, err := New(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := app.Model{Accounts: []app.AccountCard{
+		{Masked: "КлФ-•••• 9012", Alias: "Основной", Kind: "Брокерский", Equity: new(domain.Decimal("123456.78")), EquityCurrency: "RUB"},
+		{Masked: "КлФ-•••• 3456", Alias: "Накопления", Kind: "ИИС", Equity: new(domain.Decimal("37654.12")), EquityCurrency: "RUB"},
+	}}
+	render := func(name string) {
+		t.Helper()
+		im := r.Draw(&m)
+		if im.Bounds() != image.Rect(0, 0, 640, 480) {
+			t.Fatal("unexpected dimensions")
+		}
+		if dir := os.Getenv("FINAMBERNIC_TEST_FRAMES"); dir != "" {
+			f, err := os.Create(filepath.Join(dir, name+".png"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+			if err := png.Encode(f, im); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	render("welcome")
+	m.Busy = true
+	render("loading")
+	m.Busy = false
+	m.ConfirmFull = true
+	render("confirmation")
+	m.ConfirmFull = false
+	m.Page = app.Accounts
+	render("accounts")
+	m.Handle(app.Back)
+	render("logout")
+	m.Handle(app.Right)
+	render("logout-selected")
+	m.Handle(app.Back)
+	m.Page = app.Holdings
+	m.Updated = time.Date(2026, 1, 1, 12, 30, 0, 0, time.UTC)
+	m.History = map[app.Series]app.History{}
+	m.Portfolio = portfolio.Portfolio{Equity: new(domain.Decimal("123456.78")), UnrealizedProfit: new(domain.Decimal("-1088.64")), Cash: []domain.Money{{Currency: "RUB", Units: 15636, Nanos: 10000000}}}
+	render("empty")
+	for i, name := range []string{"SBER", "GAZP", "LKOH", "AFLT"} {
+		sym := name + "@MISX"
+		n := new(domain.Decimal([]string{"310.1", "127.337", "6231", "46.38"}[i]))
+		pnl := new(domain.Decimal([]string{"41.22", "-64.15", "126", "-54.5"}[i]))
+		m.Portfolio.Rows = append(m.Portfolio.Rows, portfolio.Row{
+			Ticker: name, Venue: "MISX", Name: "Сбербанк России", Currency: "RUB", Price: n, Lots: new(domain.Decimal("2")), Value: new(domain.Decimal("6202")),
+			Position: domain.Position{Symbol: sym, CurrentPrice: n, AveragePrice: new(domain.Decimal("300.13")), AveragePriceCurrency: "RUB", DailyPnL: pnl, UnrealizedPnL: new(domain.Decimal("199.40"))},
+		})
+		var bars []domain.Candle
+		dec := func(f float64) *domain.Decimal { return new(domain.Decimal(strconv.FormatFloat(f, 'f', 2, 64))) }
+		for j := 0; j < 64; j++ {
+			v := float64(j)
+			mid := 305 + float64(1-2*(i%2))*v/14 + math.Sin(float64(i)+v/5) + math.Sin(v*2)*0.4
+			bars = append(bars, domain.Candle{Timestamp: m.Updated.Add(time.Duration(j-64) * 5 * time.Minute), Open: dec(mid), High: dec(mid + 0.9), Low: dec(mid - 0.8), Close: dec(mid + math.Sin(v)*0.6), Volume: dec(100 + math.Cos(v)*80)})
+		}
+		m.History[app.Series{Symbol: sym, Period: "M5"}] = app.History{Bars: bars}
+	}
+	render("portfolio")
+	m.AccountOffline, m.QuotesOffline = true, true
+	m.AccountRetrying, m.QuotesRetrying = true, true
+	render("reconnecting")
+	m.AccountRetrying, m.QuotesRetrying = false, false
+	render("offline")
+	m.AccountOffline, m.QuotesOffline = false, false
+	m.AccountPolling, m.QuotesPolling = true, true
+	render("polling")
+	m.AccountPolling, m.QuotesPolling = false, false
+	m.Handle(app.Toggle)
+	render("total")
+	m.Handle(app.Accept)
+	render("card")
+	m.Handle(app.Accept)
+	m.Handle(app.Toggle)
+	render("line")
+	m.Handle(app.Next)
+	render("cash")
+	m.Handle(app.Help)
+	render("help")
+}

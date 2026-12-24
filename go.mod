@@ -4,6 +4,9 @@ go 1.26.0
 
 require (
 	github.com/FinamWeb/finam-trade-api/go v0.0.0-20261222081958-2c42f08b3769
+	github.com/ebitengine/purego v0.11.3
+	golang.org/x/image v0.49.0
+	golang.org/x/sys v0.51.0
 	google.golang.org/genproto v0.0.0-20251111163417-95abcf5c77ba
 	google.golang.org/grpc v1.86.0
 	google.golang.org/protobuf v1.36.12
@@ -12,8 +15,7 @@ require (
 require (
 	github.com/grpc-ecosystem/grpc-gateway/v2 v2.27.3 // indirect
 	golang.org/x/net v0.60.0 // indirect
-	golang.org/x/sys v0.51.0 // indirect
-	golang.org/x/text v0.42.0 // indirect
+	golang.org/x/text v0.45.0 // indirect
 	google.golang.org/genproto/googleapis/api v0.0.0-20260921155816-b14227669459 // indirect
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20260921155816-b14227669459 // indirect
 )

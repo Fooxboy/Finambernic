@@ -4,6 +4,7 @@
 /.env
 /.env.*
 finam.txt
+accounts.json
 private/
 *.secret
 *.key

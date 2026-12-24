@@ -2,7 +2,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"flag"
@@ -15,6 +14,7 @@ import (
 
 	"github.com/Fooxboy/Finambernic/src/internal/adapter/finam"
 	"github.com/Fooxboy/Finambernic/src/internal/domain"
+	"github.com/Fooxboy/Finambernic/src/internal/keyfile"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -48,25 +48,6 @@ func main() {
 	}
 }
 
-func readKey(file string) (string, error) {
-	f, err := os.Open(file)
-	if err != nil {
-		return "", errors.New("не удалось открыть файл ключа")
-	}
-	defer f.Close()
-	const maxSize = 4096
-	b, err := io.ReadAll(io.LimitReader(f, maxSize+1))
-	defer clear(b)
-	if err != nil || len(b) > maxSize {
-		return "", errors.New("ошибка чтения или неверный размер файла ключа")
-	}
-	key := bytes.TrimSpace(bytes.TrimPrefix(b, []byte{0xef, 0xbb, 0xbf}))
-	if len(key) == 0 || bytes.ContainsAny(key, " \t\r\n\x00") {
-		return "", errors.New("в файле должна быть одна строка с ключом")
-	}
-	return string(key), nil
-}
-
 func run(ctx context.Context, o options) error {
 	if o.file == "" {
 		clock, err := finam.Probe(ctx)
@@ -80,7 +61,7 @@ func run(ctx context.Context, o options) error {
 		fmt.Println("Clock OK · UTC", clock.UTC().Format(time.RFC3339), "· без авторизации")
 		return nil
 	}
-	key, err := readKey(o.file)
+	key, err := keyfile.Read(o.file)
 	if err != nil {
 		return err
 	}

@@ -261,6 +261,9 @@ func rpcError(method string, err error) error {
 	case code == codes.Unavailable:
 		// Classify a few common failures without logging the original message.
 		msg := strings.ToLower(status.Convert(err).Message())
+		if strings.Contains(msg, "upstream connect error") || strings.Contains(msg, "disconnect/reset before headers") {
+			return status.Error(code, method+" (upstream reset)")
+		}
 		for _, hint := range []string{"goaway", "rst_stream", "refused_stream", "connection reset", "connection refused", "closing", "eof", "timeout", "http status code 503", "unavailable", "broken pipe", "no healthy upstream", "transport", "dns"} {
 			if strings.Contains(msg, hint) {
 				return status.Error(code, method+" ("+hint+")")
