@@ -18,7 +18,7 @@ func testDepth() domain.Depth {
 func TestDepthAnchorsPriceAndSide(t *testing.T) {
 	m := ticketModel()
 	now := time.Now()
-	press(t, &m, Right, None, Instrument)
+	press(t, &m, Down, None, Instrument)
 	d := &m.Depth
 	d.SetData(testDepth(), now, true)
 	press(t, &m, Up, None, Instrument)
@@ -55,7 +55,7 @@ func TestDepthFreezesOnlyTheLimit(t *testing.T) {
 	for key, side := range map[Key]order.Side{Toggle: order.Buy, ActionY: order.Sell} {
 		m := ticketModel()
 		now := time.Now()
-		press(t, &m, Right, None, Instrument)
+		press(t, &m, Down, None, Instrument)
 		m.Depth.SetData(testDepth(), now, true)
 		press(t, &m, Down, None, Instrument)
 		press(t, &m, key, FetchOrder, Instrument)

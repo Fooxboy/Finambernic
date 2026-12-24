@@ -372,7 +372,7 @@ func (m *Model) HandleAt(k Key, now time.Time) Effect {
 	case Holdings, Instrument, Cash:
 		if m.Page == Instrument && !m.Enlarged && m.Selected() != "" && m.Error == "" {
 			switch k {
-			case Right:
+			case Down:
 				m.Depth = Depth{Active: true}
 				return None
 			case Toggle:

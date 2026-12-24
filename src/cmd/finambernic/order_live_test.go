@@ -74,10 +74,12 @@ func TestLiveOrderPreview(t *testing.T) {
 			continue
 		}
 		term.frame([]app.Key{app.Accept})
-		for _, side := range []app.Key{app.Toggle, app.ActionY} {
+		for _, side := range []app.Key{app.ActionY, app.Accept} {
 			direction := order.Buy
-			if side == app.ActionY {
+			if side == app.Accept {
 				direction = order.Sell
+				// Allow the chart's double-tap protection to elapse.
+				time.Sleep(310 * time.Millisecond)
 			}
 			access := order.TradeAccess(m.Current(), direction)
 			term.frame([]app.Key{side})
@@ -96,10 +98,10 @@ func TestLiveOrderPreview(t *testing.T) {
 				term.frame([]app.Key{app.Back})
 				continue
 			}
-			if m.Ticket.Stage != app.EditOrder {
+			if m.Ticket.Stage != app.EditOrder || m.Ticket.Draft.Side != direction {
 				t.Fatalf("opening draft: %s", m.Ticket.Message)
 			}
-			if side == app.Toggle {
+			if direction == order.Buy {
 				if m.Ticket.UseMargin {
 					t.Fatal("borrowing enabled on entry")
 				}
@@ -161,7 +163,7 @@ func TestLiveOrderPreview(t *testing.T) {
 				t.Fatal("back lost draft")
 			}
 			term.frame([]app.Key{app.Back})
-			t.Log("local review passed, buy:", side == app.Toggle, "market:", d.Kind == order.Market)
+			t.Log("local review passed, buy:", direction == order.Buy, "market:", d.Kind == order.Market)
 		}
 		term.frame([]app.Key{app.Back, app.Back})
 		if m.Page != app.Accounts || m.Ticket.Active() || term.pending.result != nil {

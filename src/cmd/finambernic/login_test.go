@@ -18,7 +18,7 @@ func testDevice(t *testing.T) *terminal {
 	if err != nil {
 		t.Fatal(err)
 	}
-	term := &terminal{renderer: r, model: app.Model{Interactive: true}}
+	term := &terminal{renderer: r, pad: &app.Gamepad{}, model: app.Model{Interactive: true}}
 	t.Cleanup(term.logout)
 	return term
 }

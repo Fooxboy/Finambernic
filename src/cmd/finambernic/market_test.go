@@ -175,7 +175,7 @@ func TestLiveMarket(t *testing.T) {
 		}
 		press(app.Back)
 		access := order.BuyAccess(m.Current())
-		press(app.Toggle)
+		press(app.ActionY)
 		if access != order.AccessAllowed {
 			if m.Ticket.Active() || term.pending.result != nil {
 				t.Fatal("market opened a purchase without confirmed access")

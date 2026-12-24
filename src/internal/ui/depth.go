@@ -179,7 +179,7 @@ func (p *Renderer) depth(m *app.Model) {
 		p.right(610, 228, 15, muted, "Уровни   ↑ "+strconv.Itoa(len(d.Data.Asks))+"    ↓ "+strconv.Itoa(len(d.Data.Bids)))
 	}
 	p.depthActions(m, unit)
-	p.footer("↑ ↓", "Цена", p.key("Enter", "A"), "К лучшим", p.key("O", "Select"), "Заявки", p.key("Esc", "B"), "Назад", p.key("F1", "Start"), "Меню")
+	p.footer("↑ ↓", "Цена", p.key("Enter", "X"), "К лучшим", p.key("O", "Select"), "Заявки", p.key("Esc", "B"), "Назад", p.key("F1", "Start"), "Меню")
 }
 
 func (p *Renderer) depthLevel(y, rank, count int, v domain.DepthLevel, side order.Side, peak float64, active bool) {
@@ -234,9 +234,9 @@ func (p *Renderer) depthActions(m *app.Model, unit string) {
 	}
 	for i, side := range []order.Side{order.Buy, order.Sell} {
 		x := 16 + i*310
-		key, action, bg, fg := "X", "Купить", rgb(0x123b32), chartUp
+		key, action, bg, fg := p.key("X", "Y"), "Купить", rgb(0x123b32), chartUp
 		if side == order.Sell {
-			key, action, bg, fg = "Y", "Продать", rgb(0x47242d), chartDown
+			key, action, bg, fg = p.key("Y", "A"), "Продать", rgb(0x47242d), chartDown
 		}
 		if !m.CanDepthOrder(side) {
 			p.round(x, 380, 298, 49, 9, surface)
@@ -281,8 +281,8 @@ func (p *Renderer) depthHelp() {
 	}
 	p.text(24, 265, -19, gold, "Выбор цены")
 	for i, s := range []string{
-		"↑ ↓   Выбрать цену.  " + p.key("Enter", "A") + "   Вернуться к лучшим ценам.",
-		"X   Купить.   Y   Продать.   Обе кнопки откроют черновик",
+		"↑ ↓   Выбрать цену.  " + p.key("Enter", "X") + "   Вернуться к лучшим ценам.",
+		p.key("X", "Y") + "   Купить.   " + p.key("Y", "A") + "   Продать.   Обе кнопки откроют черновик",
 		"лимитной заявки по выбранной цене. Отправка отдельно.",
 		p.key("O", "Select") + "   Свои заявки.   " + p.key("Esc", "B") + "   Вернуться к графику.",
 	} {

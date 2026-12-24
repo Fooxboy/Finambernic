@@ -150,12 +150,20 @@ func TestHoldingSelectionPagingAndChart(t *testing.T) {
 		key    Key
 		period string
 	}{
-		{Up, "H1"}, {Up, "D"}, {Up, "M5"}, {Down, "D"}, {Left, "H1"},
+		{Right, "H1"}, {Right, "D"}, {Right, "M5"}, {Left, "D"}, {Left, "H1"},
 	} {
 		press(t, &m, step.key, None, Instrument)
-		if Periods[m.Period] != step.period {
+		if m.Depth.Active || Periods[m.Period] != step.period {
 			t.Fatalf("expected period %s", step.period)
 		}
+	}
+	press(t, &m, Down, None, Instrument)
+	if !m.Depth.Active || Periods[m.Period] != "H1" {
+		t.Fatal("down must open depth without changing the chart period")
+	}
+	press(t, &m, Back, None, Instrument)
+	if m.Depth.Active || Periods[m.Period] != "H1" {
+		t.Fatal("back from depth must restore the same chart period")
 	}
 	press(t, &m, Prev, None, Instrument)
 	press(t, &m, Accept, None, Instrument)

@@ -55,6 +55,9 @@ func start(path string) error {
 		interactive = errors.Is(err, os.ErrNotExist)
 	}
 	t := &terminal{file: path, journal: journalFor(path), renderer: renderer, dirty: true, model: app.Model{Interactive: interactive}}
+	if !desktop {
+		t.pad = &app.Gamepad{}
+	}
 	defer t.logout()
 	if interactive && resume.Supported() {
 		t.memory = loginMemory{load: resume.Load, save: resume.Save, forget: resume.Forget}
@@ -77,6 +80,7 @@ type connection struct {
 type terminal struct {
 	file        string
 	renderer    *ui.Renderer
+	pad         *app.Gamepad
 	model       app.Model
 	connect     chan connection
 	cancel      context.CancelFunc
@@ -232,6 +236,12 @@ func (t *terminal) connected(r connection) {
 func (t *terminal) frame(keys []window.Key) (*image.RGBA, bool) {
 	now := time.Now()
 	for _, key := range keys {
+		if t.pad != nil {
+			key = t.pad.Key(&t.model, key, now)
+			if key == 0 {
+				continue
+			}
+		}
 		t.dirty = true
 		if key == app.CancelHold && t.model.Book.Writing() && t.operation.cancel != nil {
 			t.operation.cancel()

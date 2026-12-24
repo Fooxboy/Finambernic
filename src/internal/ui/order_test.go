@@ -74,6 +74,11 @@ func TestOrderScreens(t *testing.T) {
 			t.Helper()
 			tradeFrame(t, p, &m, "order-"+name)
 		}
+		m.Portfolio.Rows = []portfolio.Row{row}
+		render("chart")
+		m.Enlarged = true
+		render("chart-large")
+		m.Enlarged = false
 		*v = app.Ticket{Stage: app.LoadingOrder, Draft: order.Draft{Symbol: symbol, Side: order.Buy}}
 		render("loading")
 		funds := order.Funds{Cash: new(domain.Decimal("25000"))}

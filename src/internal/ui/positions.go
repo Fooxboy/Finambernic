@@ -394,10 +394,10 @@ func (p *Renderer) instrument(m *app.Model) {
 	}
 	if m.Enlarged {
 		expand = "Детали"
-		p.footer("↑ ↓", "Период", "X", mode, p.key("Enter", "A"), expand, p.key("Esc", "B"), "Назад")
+		p.footer("← →", "Период", p.key("X", "L1"), mode, p.key("Enter", "X"), expand, p.key("Esc", "B"), "Назад")
 		return
 	}
-	p.footer("↑ ↓", "Период", "→", "Стакан", p.key("Q", "L1"), mode, p.key("E", "R1"), "Инфо", p.key("Enter", "A"), expand, p.key("Esc", "B"), "Назад")
+	p.footer("← →", "Период", "↓", "Стакан", p.key("Q", "L1"), mode, p.key("E", "R1"), "Инфо", p.key("Enter", "X"), expand, p.key("Esc", "B"), "Назад")
 }
 
 func showsTradeButtons(r portfolio.Row) bool {
@@ -422,8 +422,8 @@ func (p *Renderer) tradeButtons(m *app.Model, r portfolio.Row) {
 		price       *domain.Decimal
 		fg, bg      color.RGBA
 	}{
-		{order.Buy, "X", "Купить", r.Quote.Ask, chartUp, rgb(0x123b32)},
-		{order.Sell, "Y", "Продать", r.Quote.Bid, chartDown, rgb(0x47242d)},
+		{order.Buy, p.key("X", "Y"), "Купить", r.Quote.Ask, chartUp, rgb(0x123b32)},
+		{order.Sell, p.key("Y", "A"), "Продать", r.Quote.Bid, chartDown, rgb(0x47242d)},
 	} {
 		x := 16 + i*310
 		if i == 1 && m.MarketCard() && (r.Position.Quantity == nil || r.Position.Quantity.IsZero()) {

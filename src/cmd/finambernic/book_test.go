@@ -93,8 +93,8 @@ func TestBookTradeRoundTrip(t *testing.T) {
 	term := bookDevice(t, src, journal(t.TempDir()))
 	m := &term.model
 	m.Portfolio = src.portfolio()
-	drive(t, term, app.Accept, app.Toggle)
-	if m.Ticket.Stage != app.EditOrder {
+	drive(t, term, app.Accept, app.ReleaseAccept, app.ActionY)
+	if m.Ticket.Stage != app.EditOrder || m.Ticket.Draft.Side != order.Buy {
 		t.Fatal("draft not opened")
 	}
 	drive(t, term, app.Right, app.Toggle)

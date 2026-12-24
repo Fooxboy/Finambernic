@@ -124,7 +124,7 @@ func TestLiveDepthNavigation(t *testing.T) {
 		for _, c := range symbol {
 			press(app.TextStart + app.Key(c))
 		}
-		press(app.ActionY, app.Accept, app.Right)
+		press(app.ActionY, app.Accept, app.Down)
 		if !m.Depth.Active || m.Selected() != symbol {
 			t.Fatal("depth not opened from market search")
 		}
@@ -133,11 +133,11 @@ func TestLiveDepthNavigation(t *testing.T) {
 		})
 		t.Log("account", i+1, "levels", len(m.Depth.Data.Bids), len(m.Depth.Data.Asks), "stream", m.Depth.Streaming)
 		if len(m.Depth.Data.Bids) >= 2 && !m.ViewOnly && order.BuyAccess(m.Current()) == order.AccessAllowed {
-			press(app.Accept, app.Down)
+			press(app.Toggle, app.Down)
 			if level, ok := m.Depth.Selected(); ok {
-				press(app.Toggle)
+				press(app.ActionY)
 				await(func() bool { return !m.Ticket.Loading() })
-				if m.Ticket.Stage != app.EditOrder || m.Ticket.Draft.Kind != order.Limit || m.Ticket.Draft.Symbol != symbol || m.Ticket.Draft.LimitPrice != level.Price || m.Ticket.Draft.Lots != 1 || m.Ticket.UseMargin {
+				if m.Ticket.Stage != app.EditOrder || m.Ticket.Draft.Side != order.Buy || m.Ticket.Draft.Kind != order.Limit || m.Ticket.Draft.Symbol != symbol || m.Ticket.Draft.LimitPrice != level.Price || m.Ticket.Draft.Lots != 1 || m.Ticket.UseMargin {
 					t.Fatal("wrong level or order terms")
 				}
 				t.Log("selected limit reached editor")
