@@ -73,7 +73,7 @@ func TestLiveViews(t *testing.T) {
 	if file == "" {
 		t.Skip("live account test disabled")
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 180*time.Second)
 	defer cancel()
 	conn := login(ctx, file)
 	if conn.err != nil {
@@ -130,7 +130,7 @@ func TestLiveViews(t *testing.T) {
 		}
 		await := func(condition func() bool) {
 			t.Helper()
-			deadline := time.Now().Add(25 * time.Second)
+			deadline := time.Now().Add(75 * time.Second)
 			for !condition() {
 				if m.Error != "" || ctx.Err() != nil || time.Now().After(deadline) {
 					t.Fatalf("incomplete view: error=%t, offline=%t, quotes interrupted=%t", m.Error != "", m.AccountOffline, m.QuotesOffline)
@@ -196,6 +196,23 @@ func TestLiveViews(t *testing.T) {
 			term.frame([]app.Key{app.Back, app.Back})
 		}
 		term.frame([]app.Key{app.Next})
+		if m.Page != app.Analytics {
+			t.Fatal("analytics not opened")
+		}
+		await(func() bool { return !m.Analysis.Loading && !m.Analysis.LoadingAssets })
+		a := &m.Analysis
+		t.Log("analytics points, slices, lifetime available:", len(a.Result.Points), len(a.Allocation.Groups[0]), a.Result.Total != nil)
+		t.Log("analytics notices:", a.Result.ChartProblem, a.Allocation.Problem, a.Result.TotalProblem)
+		if a.Snapshot.Equity == nil || a.At.IsZero() {
+			t.Error("analytics snapshot unavailable")
+		}
+		for _, k := range []app.Key{app.Up, app.Left, app.Toggle, app.Toggle, app.Next, app.Down, app.Toggle, app.Next, app.Help, app.Back, app.Back} {
+			term.frame([]app.Key{k})
+		}
+		if m.Page != app.Holdings || m.Analysis.Snapshot.Equity != nil {
+			t.Fatal("analytics not closed")
+		}
+		term.frame([]app.Key{app.Prev})
 		if m.Page != app.Cash {
 			t.Fatal("cash view not opened")
 		}

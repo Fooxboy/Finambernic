@@ -62,6 +62,7 @@ type Feed struct {
 	settle           time.Time
 	epoch            int
 	stopQuotes       context.CancelFunc
+	analysis         *analysisLoad
 }
 
 func Start(parent context.Context, src Source, id string, watch Watch) *Feed {
@@ -422,7 +423,7 @@ func (f *Feed) Poll(m *app.Model, now time.Time) bool {
 	if f.ctx.Err() != nil {
 		return false
 	}
-	changed, rebuild := false, false
+	changed, rebuild := f.pollAnalysis(m), false
 	for range len(f.events) {
 		u := <-f.events
 		if u.epoch != 0 && u.epoch != f.epoch {

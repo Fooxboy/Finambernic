@@ -261,6 +261,8 @@ func (t *terminal) frame(keys []window.Key) (*image.RGBA, bool) {
 			t.loadOrder()
 		case app.FetchBook:
 			t.fetchBook()
+		case app.FetchAnalysis:
+			t.feed.Analyze(&t.model)
 		case app.Logout:
 			t.closeSession()
 		case app.ConfirmSession, app.UpdateAccounts:

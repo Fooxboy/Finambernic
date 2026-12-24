@@ -147,13 +147,17 @@ func (p *Renderer) footer(items ...string) {
 	p.box(0, 438, 640, 42, surface)
 	p.box(0, 438, 640, 1, edge)
 	x := 18
+	size, padding, gap := 16, 7, 21
+	if len(items) >= 12 {
+		size, padding, gap = 15, 5, 11
+	}
 	for i := 0; i+1 < len(items); i += 2 {
 		w := max(24, p.width(-14, items[i])+13)
 		p.round(x, 447, w, 24, 5, rgb(0x3a3b46))
 		p.text(x+(w-p.width(-14, items[i]))/2, 464, -14, gold, items[i])
-		x += w + 7
-		p.text(x, 465, 16, ink, items[i+1])
-		x += p.width(16, items[i+1]) + 21
+		x += w + padding
+		p.text(x, 465, size, ink, items[i+1])
+		x += p.width(size, items[i+1]) + gap
 	}
 }
 func (p *Renderer) brand(connected bool) {

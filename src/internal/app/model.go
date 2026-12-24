@@ -40,6 +40,7 @@ const (
 	Cash
 	EnterKey
 	PairPhone
+	Analytics
 )
 
 type Effect int
@@ -63,6 +64,7 @@ const (
 	PlaceTrade
 	CancelTrade
 	ResolveTrade
+	FetchAnalysis
 )
 
 const PageSize = 4
@@ -103,6 +105,7 @@ type Model struct {
 	LabelsFailed                              bool
 	Account, Index, Offset, CashIndex, Period int
 	Portfolio                                 portfolio.Portfolio
+	Analysis                                  Analysis
 	Updated                                   time.Time
 	AccountOffline, QuotesOffline             bool
 	AccountRetrying, QuotesRetrying           bool
@@ -117,6 +120,7 @@ func (m *Model) Clear() {
 	m.Ticket = Ticket{}
 	m.Book, m.Hold = Book{}, Hold{}
 	m.Portfolio = portfolio.Portfolio{}
+	m.Analysis = Analysis{}
 	m.Index, m.Offset, m.CashIndex, m.Period = 0, 0, 0, 0
 	m.Enlarged, m.Line, m.Total = false, false, false
 	m.Error = ""
@@ -229,6 +233,9 @@ func (m *Model) HandleAt(k Key, now time.Time) Effect {
 	if m.Ticket.Active() {
 		return m.Ticket.handle(k)
 	}
+	if m.Page == Analytics {
+		return m.analysisInput(k)
+	}
 	if k == OrdersKey && (m.Page == Holdings || m.Page == Cash || m.Page == Instrument) {
 		m.Book = Book{Mode: OrderList}
 		return FetchBook
@@ -307,6 +314,9 @@ func (m *Model) HandleAt(k Key, now time.Time) Effect {
 			m.Page = Holdings
 			m.Busy = true
 			return OpenAccount
+		}
+		if m.Page == Holdings && k == Next && m.Error == "" {
+			return m.openAnalysis()
 		}
 		if k == Next || k == Prev {
 			if m.Page == Cash {

@@ -44,6 +44,8 @@ type Client struct {
 	assets   assets.AssetsServiceClient
 	orders   orders.OrdersServiceClient
 
+	tradesPace, transactionsPace historyPacer
+
 	// Only one caller refreshes credentials. Others can cancel while waiting.
 	gate   chan struct{}
 	secret string
@@ -68,6 +70,7 @@ func readOnlyUnary(ctx context.Context, method string, req, reply any, cc *grpc.
 	switch method {
 	case auth.AuthService_Auth_FullMethodName, auth.AuthService_TokenDetails_FullMethodName,
 		accounts.AccountsService_GetAccount_FullMethodName,
+		accounts.AccountsService_Transactions_FullMethodName, accounts.AccountsService_Trades_FullMethodName,
 		orders.OrdersService_GetOrders_FullMethodName, orders.OrdersService_GetOrder_FullMethodName,
 		assets.AssetsService_Clock_FullMethodName, assets.AssetsService_GetAsset_FullMethodName,
 		assets.AssetsService_GetAssetParams_FullMethodName, assets.AssetsService_Schedule_FullMethodName,

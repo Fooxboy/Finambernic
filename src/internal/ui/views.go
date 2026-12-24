@@ -15,6 +15,12 @@ import (
 func (p *Renderer) Draw(m *app.Model) *image.RGBA {
 	p.box(0, 0, 640, 480, base)
 	switch {
+	case m.Page == app.Analytics:
+		if m.Help {
+			p.analyticsHelp(m)
+		} else {
+			p.analytics(m)
+		}
 	case m.Book.Mode != 0:
 		p.orderBook(m)
 	case m.Interactive && (m.Page == app.Welcome || m.Page == app.EnterKey || m.Page == app.PairPhone):
@@ -100,6 +106,8 @@ func Animating(m *app.Model) bool {
 		return false
 	}
 	switch m.Page {
+	case app.Analytics:
+		return m.Analysis.Loading || m.Analysis.LoadingAssets
 	case app.Accounts:
 		for _, card := range m.Accounts {
 			if card.Loading {
@@ -370,7 +378,7 @@ func (p *Renderer) help(m *app.Model) {
 		{"← →", "Листать портфель по четыре строки"},
 		{p.key("Enter", "A"), "Выбрать, открыть или увеличить график"},
 		{"X", "За день / За всё время · на графике — смена вида"},
-		{p.key("Q / E", "L1 / R1"), "Переключить позиции и деньги"},
+		{p.key("Q / E", "L1 / R1"), "Из портфеля — деньги / аналитика"},
 		{p.key("R", "Y"), "Заново загрузить портфель и котировки"},
 		{p.key("O", "Select"), "Открыть список заявок"},
 		{p.key("Esc", "B"), "Назад · в списке счетов — запрос на выход"},
@@ -418,15 +426,15 @@ func (p *Renderer) orderHelp() {
 		{"↑ ↓", "Выбрать поле. При покупке ↑ от лотов ведёт к займу"},
 		{"← →", "Изменить значение или выбрать действие"},
 		{p.key("Enter", "A"), "Ввод по цифрам или смена режима займа"},
-		{"X", "Обновить данные и проверить заявку"},
+		{"X", "Далее → обновить данные и перейти к подтверждению"},
 		{p.key("Esc", "B"), "Отменить ввод или вернуться назад"},
 	} {
 		p.text(24, 84+i*37, -17, gold, item[0])
 		p.text(120, 84+i*37, 17, ink, item[1])
 	}
 	p.round(16, 300, 608, 122, 10, surface)
-	p.text(31, 332, -18, gold, "Для отправки проверьте счёт, сторону и объём.")
-	p.text(31, 364, 16, ink, "Выберите «Отправить» и удерживайте "+p.key("Enter", "A")+" одну секунду.")
-	p.text(31, 393, 16, muted, "Отпустите раньше, чтобы прервать подтверждение.")
+	p.text(31, 332, -18, gold, "Проверьте счёт, сторону, количество и цену.")
+	p.text(31, 364, 16, ink, "Выберите «Отправить» кнопкой →. Удерживайте "+p.key("Enter", "A")+" 1 с.")
+	p.text(31, 393, 16, muted, "Если отпустить кнопку раньше, заявка не уйдёт.")
 	p.footer(p.key("Esc", "B"), "Назад", p.key("F1", "Start"), "Закрыть подсказку")
 }

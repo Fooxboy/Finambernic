@@ -230,7 +230,7 @@ func (p *Renderer) holdings(m *app.Model) {
 	rows := m.Portfolio.Rows
 	if len(rows) == 0 {
 		p.text(30, 244, -24, ink, "Открытых позиций нет")
-		p.text(30, 278, 18, muted, p.key("Q / E", "L1 / R1")+" откроет остатки по валютам")
+		p.text(30, 278, 18, muted, p.key("Q", "L1")+" откроет остатки по валютам")
 	} else {
 		index := fmt.Sprintf("%d / %d", m.Index+1, len(rows))
 		p.label(29, 162, 15, positionLabelWidth, muted, "Актив   "+index)
@@ -278,8 +278,7 @@ func (p *Renderer) holdings(m *app.Model) {
 			p.rowIncome(607, y+49, 175, 17, r, m.Total)
 		}
 	}
-	toggle := periodLabel(!m.Total)
-	p.footer(p.key("Enter", "A"), "График", "X", toggle, p.key("Q E", "L R"), "Деньги", p.key("O", "Select"), "Заявки", p.key("Esc", "B"), "Счета")
+	p.footer(p.key("Enter", "A"), "График", "X", "Период", p.key("Q", "L1"), "Деньги", p.key("E", "R1"), "Аналитика", p.key("O", "Select"), "Заявки", p.key("Esc", "B"), "Счета")
 }
 
 func (p *Renderer) cash(m *app.Model) {

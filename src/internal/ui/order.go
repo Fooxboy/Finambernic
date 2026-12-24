@@ -117,10 +117,11 @@ func (p *Renderer) orderTicket(m *app.Model) {
 		} else if t.CheckMargin {
 			move, action = "Выкл/вкл", "Смена"
 		}
+		const next = "Далее →"
 		if t.CheckMargin && t.MarginCash == nil {
-			p.footer("↑ ↓", "Поле", accept, "Почему недоступно", "X", "Проверить", back, "Назад")
+			p.footer("↑ ↓", "Поле", accept, "Почему недоступно", "X", next, back, "Назад")
 		} else {
-			p.footer("↑ ↓", "Поле", "← →", move, accept, action, "X", "Проверить", back, "Назад")
+			p.footer("↑ ↓", "Поле", "← →", move, accept, action, "X", next, back, "Назад")
 		}
 	}
 
@@ -527,12 +528,18 @@ func (p *Renderer) orderReview(m *app.Model, e order.Estimate, accent color.RGBA
 func (p *Renderer) orderConfirm(hold app.Hold, back, action string, accent color.RGBA) {
 	p.button(16, 368, 236, back, !hold.Armed)
 	accept := p.key("Enter", "A")
+	hint := "Удерживайте " + accept + " 1 с"
+	bg, fg, sub := edge, ink, muted
+	if hold.Armed {
+		bg, fg, sub = gold, base, base
+	}
+	p.round(264, 368, 360, 49, 10, bg)
+	p.text(264+(360-p.width(-19, action))/2, 389, -19, fg, action)
+	p.text(264+(360-p.width(15, hint))/2, 409, 15, sub, hint)
 	if !hold.Armed {
-		p.button(264, 368, 360, action+"  ·  "+accept+" 1 с", false)
 		p.footer("← →", "Выбор", accept, back, p.key("Esc", "B"), "Назад")
 		return
 	}
-	p.button(264, 368, 360, action, true)
 	p.round(268, 422, 352, 7, 3, edge)
 	if w := min(100, hold.Progress) * 352 / 100; w > 0 {
 		p.round(268, 422, w, 7, min(3, w/2), accent)

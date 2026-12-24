@@ -102,12 +102,34 @@ func TestOrderScreens(t *testing.T) {
 		if v.Stage != app.ReviewOrder {
 			t.Fatal(v.Message)
 		}
+		checkHint := func() {
+			t.Helper()
+			// The instruction must stay inside the action button below its
+			// title, independent of the focus, footer and progress indicator.
+			bg := p.img.RGBAAt(280, 400)
+			for y := 396; y < 413; y++ {
+				for x := 300; x < 590; x++ {
+					if p.img.RGBAAt(x, y) != bg {
+						return
+					}
+				}
+			}
+			t.Fatal("missing hold hint on the confirmation button")
+		}
 		render("review")
+		checkHint()
 		if p.img.RGBAAt(30, 375) != gold || p.img.RGBAAt(280, 375) == gold {
 			t.Fatal("review must initially focus editing")
 		}
-		m.Hold = app.Hold{Armed: true, Progress: 52}
+		m.Handle(app.Right)
+		render("review-selected")
+		checkHint()
+		if !m.Hold.Armed || m.Hold.Progress != 0 {
+			t.Fatal("moving to send must not start a hold")
+		}
+		m.Hold.Progress = 52
 		render("hold")
+		checkHint()
 		if p.img.RGBAAt(280, 375) != gold || p.img.RGBAAt(320, 425) != chartUp || p.img.RGBAAt(600, 425) != edge {
 			t.Fatal("buy confirmation does not show the hold progress")
 		}
@@ -125,6 +147,7 @@ func TestOrderScreens(t *testing.T) {
 		m.Accounts[0].Alias = "Основной"
 		v.Stage = app.ReviewOrder
 		render("market-review")
+		checkHint()
 		v.Stage, v.CheckCondition = app.EditOrder, true
 		v.Draft.Kind, v.Draft.StopPrice, v.Draft.Condition = order.Stop, "31.87", order.LastDown
 		render("stop")
