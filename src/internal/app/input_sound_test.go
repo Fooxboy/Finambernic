@@ -98,6 +98,7 @@ func TestInputSoundPreviewDoesNotDispatchOrder(t *testing.T) {
 	expectInput(t, &m, Help, None, sound.Open)
 	expectInput(t, &m, Down, None, sound.Tick)
 	expectInput(t, &m, Prev, None, sound.Open)
+	expectInput(t, &m, Next, None, sound.Tab)
 	expectInput(t, &m, Right, None, sound.Tick)
 	expectInput(t, &m, Up, None, sound.Tick)
 	m.Sound.Preview = sound.Accepted

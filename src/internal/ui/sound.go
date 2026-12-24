@@ -2,17 +2,12 @@ package ui
 
 import (
 	"fmt"
+	"image/color"
 
 	"github.com/Fooxboy/Finambernic/src/internal/app"
 )
 
-func (p *Renderer) speakerIcon(x, y int, s *app.SoundMenu) {
-	v := s.Settings
-	off := s.Unavailable || v.Volume == 0 || !(v.Interface || v.Trading || v.System || v.Startup)
-	c := gold
-	if off {
-		c = muted
-	}
+func (p *Renderer) speakerIcon(x, y int, c color.RGBA, off bool) {
 	p.round(x, y-5, 8, 10, 2, c)
 	for i := range 7 {
 		p.box(x+6+i, y-4-i, 1, 8+2*i, c)
@@ -30,23 +25,24 @@ func (p *Renderer) speakerIcon(x, y int, s *app.SoundMenu) {
 }
 
 func (p *Renderer) soundMenu(s *app.SoundMenu) {
-	p.logo(19, 15)
-	p.text(56, 40, -25, ink, "Звук")
-	p.marketBadge(497, 16, 54, p.key("F1", "Start"))
-	p.text(561, 35, 15, ink, "К меню")
-
+	p.settingsHeader(false)
 	v := s.Settings
-	p.selection(60, 60, s.Field == app.SoundVolume)
-	p.speakerIcon(34, 90, s)
-	p.text(74, 97, -21, ink, "Громкость")
+	p.selection(112, 50, s.Field == app.SoundVolume)
+	off := s.Unavailable || v.Volume == 0 || !(v.Interface || v.Trading || v.System || v.Startup)
+	tint := gold
+	if off {
+		tint = muted
+	}
+	p.speakerIcon(34, 137, tint, off)
+	p.text(74, 144, -20, ink, "Громкость")
 	for i := range 10 {
 		c := edge
 		if i*10 < v.Volume {
 			c = gold
 		}
-		p.round(218+i*30, 82, 25, 16, 4, c)
+		p.round(218+i*30, 129, 25, 16, 4, c)
 	}
-	p.right(602, 98, -22, ink, fmt.Sprintf("%d %%", v.Volume))
+	p.right(602, 145, -22, ink, fmt.Sprintf("%d %%", v.Volume))
 
 	hint, tone := "Громкость меняется только в Finambernic.", muted
 	valueKey, action := "Громкость", "Прослушать"
@@ -61,31 +57,31 @@ func (p *Renderer) soundMenu(s *app.SoundMenu) {
 		{app.SoundSystem, "Системные уведомления", v.System, "Вход, ошибки, потеря и восстановление связи."},
 		{app.SoundStartup, "Запуск приложения", v.Startup, "Сигнал при открытии Finambernic."},
 	} {
-		y := 130 + i*53
+		y := 168 + i*48
 		if s.Field == row.field {
 			valueKey, action, hint = "Выкл. / Вкл.", "Переключить", row.hint
 		}
-		p.selection(y, 47, s.Field == row.field)
-		p.text(34, y+31, -19, ink, row.title)
+		p.selection(y, 42, s.Field == row.field)
+		p.text(34, y+28, -19, ink, row.title)
 		status, track, knob, offset := "Выкл.", edge, muted, 3
 		if row.on {
 			status, track, knob, offset = "Вкл.", gold, base, 27
 		}
-		p.right(541, y+30, 17, ink, status)
-		p.round(553, y+11, 50, 26, 13, track)
-		p.round(553+offset, y+14, 20, 20, 10, knob)
+		p.right(541, y+27, 17, ink, status)
+		p.round(553, y+8, 50, 26, 13, track)
+		p.round(553+offset, y+11, 20, 20, 10, knob)
 	}
 
-	p.selection(350, 50, s.Field == app.SoundPreview)
-	p.text(34, 382, -19, ink, "Пример")
-	p.marketBadge(255, 362, 35, "←")
-	p.marketBadge(568, 362, 35, "→")
+	p.selection(360, 43, s.Field == app.SoundPreview)
+	p.text(34, 388, -19, ink, "Пример")
+	p.marketBadge(255, 368, 35, "←")
+	p.marketBadge(568, 368, 35, "→")
 	label := s.PreviewLabel()
 	fg := gold
 	if !s.CanPreview() {
 		fg = muted
 	}
-	p.text(429-p.width(-18, label)/2, 382, -18, fg, label)
+	p.text(429-p.width(-18, label)/2, 388, -18, fg, label)
 
 	if s.Field == app.SoundPreview {
 		valueKey, hint = "Пример", "Прослушивание не создаёт заявок."
@@ -102,9 +98,9 @@ func (p *Renderer) soundMenu(s *app.SoundMenu) {
 		hint, tone = "Для этого примера отключена категория звука.", gold
 	}
 	p.label(22, 425, 16, 596, tone, hint)
-	keys := []string{"↑ ↓", "Выбор", "← →", valueKey}
+	keys := []string{p.key("Q", "L1"), "Безопасность", "↑ ↓", "Выбор", "← →", valueKey}
 	if !previewBlocked {
 		keys = append(keys, p.key("Enter", "A"), action)
 	}
-	p.footer(append(keys, p.key("Esc", "B"), "К меню")...)
+	p.footer(keys...)
 }

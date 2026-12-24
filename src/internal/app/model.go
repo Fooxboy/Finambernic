@@ -28,6 +28,7 @@ const (
 	ReleaseAccept
 	CancelHold
 	OrdersKey
+	LockEvent
 )
 
 type Page int
@@ -72,6 +73,7 @@ const (
 	FetchOperations
 	PreviewSound
 	SaveSound
+	SaveSecurity
 )
 
 const PageSize = 4
@@ -118,6 +120,7 @@ type Model struct {
 	Depth                                     Depth
 	Menu                                      Menu
 	Sound                                     SoundMenu
+	Security                                  Security
 	Info                                      bool
 	InfoTab                                   int
 	Updated                                   time.Time
@@ -188,7 +191,7 @@ func (m *Model) SetPortfolio(p portfolio.Portfolio) {
 			m.Info = false
 			m.Depth = Depth{}
 			// A holding can disappear while the user is editing sound settings.
-			m.Menu = Menu{Open: m.Sound.Open, Item: NavHoldings}
+			m.Menu = Menu{Open: m.Sound.Open || m.Security.Screen != SecurityNone, Item: NavHoldings}
 		}
 	}
 	m.clamp()
@@ -219,6 +222,12 @@ func (m *Model) Handle(k Key) Effect {
 }
 
 func (m *Model) HandleAt(k Key, now time.Time) Effect {
+	if m.Security.Modal() {
+		if k == Close {
+			return Quit
+		}
+		return None
+	}
 	if k == CancelHold || k == ReleaseAccept {
 		m.Hold = Hold{Armed: k == ReleaseAccept && m.Hold.Armed}
 		if k == CancelHold && (m.reviewing() || m.Ticket.Stage == CheckingOrder) {
@@ -329,7 +338,7 @@ func (m *Model) HandleAt(k Key, now time.Time) Effect {
 		switch m.Page {
 		case Welcome:
 			if m.Busy {
-				*m = Model{Sound: m.Sound}
+				*m = Model{Sound: m.Sound, Security: m.Security}
 				return Logout
 			}
 			return Quit

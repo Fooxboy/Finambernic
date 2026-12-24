@@ -120,6 +120,81 @@ func TestSDLHoldRequiresFreshPressInForeground(t *testing.T) {
 	}
 }
 
+func TestSDLPINKeyboard(t *testing.T) {
+	pin := true
+	in := sdlInput{pin: func() bool { return pin }}
+	for scan, want := range map[int32]Key{
+		4: Accept, 5: Back, 27: Toggle, 28: ActionY, 79: Right, 80: Left, 81: Down, 82: Up,
+		18: OrdersKey, 20: Prev, 42: Prev, 58: Help,
+		40: 0, 41: 0, 88: 0, 8: 0, 21: 0, -1: 0, 999: 0,
+	} {
+		e := sdlEvent{kind: sdlKeyDown, scan: scan}
+		if got := in.key(e, true); got != want {
+			t.Errorf("scan %d got %d want %d", scan, got, want)
+		}
+		e.state = 1
+		if in.key(e, true) != 0 {
+			t.Errorf("repeat %d", scan)
+		}
+		e.kind = sdlKeyUp
+		if in.key(e, true) != 0 {
+			t.Errorf("key release %d", scan)
+		}
+	}
+	pin = false
+	if in.key(sdlEvent{kind: sdlKeyDown, scan: 40}, true) != Accept {
+		t.Fatal("normal input not restored")
+	}
+}
+
+func TestSDLPINButtons(t *testing.T) {
+	for _, raw := range []bool{false, true} {
+		in := sdlInput{pin: func() bool { return true }}
+		down, up := uint32(sdlControllerDown), uint32(sdlControllerUp)
+		buttons := controllerButtons[:]
+		if raw {
+			down, up = sdlJoyDown, sdlJoyUp
+			buttons = anbernicButtons[:]
+		}
+		for i, want := range buttons {
+			e := sdlEvent{kind: down, button: uint8(i)}
+			release := sdlEvent{kind: up, button: uint8(i)}
+			for range 2 {
+				if in.key(e, raw) != want || in.key(e, raw) != 0 {
+					t.Errorf("raw=%t button %d was missed or repeated", raw, i)
+				}
+				in.key(release, raw)
+			}
+		}
+	}
+	var keys []Key
+	in := sdlInput{pin: func() bool { return true }}
+	for _, state := range []uint8{1, 1, 3, 1, 0, 1, 0, 2, 2, 0, 4, 0, 8} {
+		if k := in.key(sdlEvent{kind: sdlJoyHat, state: state}, true); k != 0 {
+			keys = append(keys, k)
+		}
+	}
+	if !slices.Equal(keys, []Key{Up, Up, Right, Down, Left}) {
+		t.Fatalf("D-pad repeated or missed directions: %v", keys)
+	}
+}
+
+func TestSDLLockEvents(t *testing.T) {
+	for _, e := range []sdlEvent{
+		{kind: sdlWindow, button: 2}, {kind: sdlWindow, button: 7}, {kind: sdlWindow, button: 13},
+		{kind: sdlWillBackground}, {kind: sdlDidBackground}, {kind: sdlWillForeground}, {kind: sdlDidForeground},
+	} {
+		if !e.lockEvent() || e.key(true) != CancelHold {
+			t.Errorf("suspend or focus event ignored: %v", e)
+		}
+	}
+	for _, e := range []sdlEvent{{kind: sdlWindow, button: 1}, {kind: sdlWindow, button: 12}, {kind: sdlRendererReset}, {kind: sdlJoyDown, button: 2}} {
+		if e.lockEvent() {
+			t.Errorf("unexpected lock: %v", e)
+		}
+	}
+}
+
 // Setting SDL_VIDEODRIVER=dummy opts in to testing with the real library
 // without opening a native window.
 func TestSDLSoftwareRenderer(t *testing.T) {

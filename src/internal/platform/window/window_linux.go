@@ -94,6 +94,21 @@ var keyboard = [...]Key{
 	40: Accept, 41: Back, 42: Back, 58: Help, // Enter Esc Backspace F1
 	79: Right, 80: Left, 81: Down, 82: Up, 88: Accept, // arrows, keypad Enter
 }
+var pinKeyboard = [...]Key{
+	4: Accept, 5: Back, 27: Toggle, 28: ActionY, // A B X Y
+	18: OrdersKey, 20: Prev, 42: Prev, 58: Help, // O Q Backspace F1
+	79: Right, 80: Left, 81: Down, 82: Up,
+}
+
+func (e sdlEvent) lockEvent() bool {
+	switch e.kind {
+	case sdlWillBackground, sdlDidBackground, sdlWillForeground, sdlDidForeground:
+		return true
+	case sdlWindow:
+		return e.button == 2 || e.button == 7 || e.button == 13 // hidden, minimized, focus lost
+	}
+	return false
+}
 
 func buttonKey(k Key, released bool) Key {
 	if !released {
@@ -154,6 +169,34 @@ func (e sdlEvent) key(rawPad bool) Key {
 // Controller events can continue while another window has focus.
 type sdlInput struct {
 	background, hidden, minimized, unfocused, held bool
+	pin                                            func() bool
+	buttons                                        uint32
+	hat                                            uint8
+}
+
+// Remember the physical state across a change of screens. A duplicate
+// button event or holding a direction through a diagonal is not a new press.
+func (in *sdlInput) repeated(e sdlEvent, rawPad bool) bool {
+	if rawPad && e.kind == sdlJoyHat && e.button == 0 {
+		old := in.hat
+		in.hat = e.state
+		return e.state&^old == 0
+	}
+	if e.kind == sdlJoyDown || e.kind == sdlJoyUp {
+		if !rawPad {
+			return false
+		}
+	} else if rawPad || e.kind != sdlControllerDown && e.kind != sdlControllerUp {
+		return false
+	}
+	mask := uint32(1) << e.button
+	if e.kind == sdlJoyUp || e.kind == sdlControllerUp {
+		in.buttons &^= mask
+		return false
+	}
+	down := in.buttons&mask != 0
+	in.buttons |= mask
+	return down
 }
 
 func (in *sdlInput) key(e sdlEvent, rawPad bool) Key {
@@ -173,14 +216,29 @@ func (in *sdlInput) key(e sdlEvent, rawPad bool) Key {
 		}
 	}
 	k := e.key(rawPad)
+	entering := in.pin != nil && in.pin()
+	if in.repeated(e, rawPad) && entering {
+		return 0
+	}
+	if entering && e.kind == sdlKeyDown {
+		if e.state != 0 || e.scan < 0 || int(e.scan) >= len(pinKeyboard) {
+			return 0
+		}
+		k = pinKeyboard[e.scan]
+	}
 	switch k {
-	case CancelHold, ReleaseAccept, Close:
+	case CancelHold, Close:
+		in.buttons, in.hat, in.held = 0, 0, false
+	case ReleaseAccept:
 		in.held = false
+		if entering && e.kind == sdlKeyUp {
+			return 0
+		}
 	default:
 		if in.background || in.hidden || in.minimized || in.unfocused {
 			return 0
 		}
-		if k == Accept {
+		if k == Accept && !(entering && e.kind == sdlKeyDown) {
 			if in.held {
 				return 0
 			}
@@ -211,7 +269,7 @@ func (s *sdl) openPad() (raw bool, closePad func()) {
 
 // Run presents an opaque 640×480 RGBA buffer. SDL owns its copy of the
 // pixels after UpdateTexture, so idle frames do not require a redraw.
-func Run(frame func([]Key) (*image.RGBA, bool), _ func() bool) error {
+func Run(frame func([]Key) (*image.RGBA, bool), _ func() bool, pin ...func() bool) error {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	lib, err := purego.Dlopen("libSDL2-2.0.so.0", purego.RTLD_NOW|purego.RTLD_LOCAL)
@@ -261,8 +319,8 @@ func Run(frame func([]Key) (*image.RGBA, bool), _ func() bool) error {
 	ticker := time.NewTicker(25 * time.Millisecond)
 	defer ticker.Stop()
 	var event sdlEvent
-	var input sdlInput
-	var clock frameClock
+	input := sdlInput{pin: pinInput(pin)}
+	clock := frameClock{watchSleep: input.pin != nil}
 	var last *image.RGBA
 	keys := make([]Key, 0, 8)
 	for {
@@ -270,6 +328,10 @@ func Run(frame func([]Key) (*image.RGBA, bool), _ func() bool) error {
 		redraw, reset := false, false
 		const maxEvents = 128
 		for i := 0; i < maxEvents && s.PollEvent(&event) != 0; i++ {
+			// SDL can emit a hide/show pair while creating the window.
+			if input.pin != nil && last != nil && event.lockEvent() {
+				keys = append(keys, LockEvent)
+			}
 			if k := input.key(event, raw); k != 0 {
 				keys = append(keys, k)
 			}
@@ -285,6 +347,7 @@ func Run(frame func([]Key) (*image.RGBA, bool), _ func() bool) error {
 			}
 		}
 		img, done := frame(clock.check(keys, time.Now()))
+		clear(keys)
 		if done {
 			return nil
 		}

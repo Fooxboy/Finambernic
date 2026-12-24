@@ -71,12 +71,19 @@ func start(path string) error {
 		t.pad = &app.Gamepad{}
 	}
 	defer t.logout()
-	if interactive && resume.Supported() {
-		t.memory = loginMemory{load: resume.Load, save: resume.Save, forget: resume.Forget}
-		t.model.CanResume = true
-		t.restore()
+	if resume.Supported() {
+		// A file-based login never saves its token. It must still be able to
+		// revoke a previous handheld login when changing the device code.
+		t.memory = loginMemory{load: resume.Load, forget: resume.Forget}
+		if interactive {
+			t.memory.save = resume.Save
+			t.model.CanResume = true
+		}
 	}
-	return window.Run(t.frame, func() bool { return t.model.Page == app.Market && t.model.Market.Searching && !t.model.Help })
+	t.initSecurity(deviceFile("security.json"), time.Now())
+	return window.Run(t.frame, func() bool {
+		return t.model.Security.Screen == app.SecurityNone && t.model.Page == app.Market && t.model.Market.Searching && !t.model.Help
+	}, func() bool { return t.model.Security.Entering() })
 }
 
 type connection struct {
@@ -111,6 +118,7 @@ type terminal struct {
 	tradeSounds tradeSounds
 	journal     journal
 	memory      loginMemory
+	guard       accessLock
 	auth        func(context.Context, string) connection
 }
 
@@ -171,7 +179,7 @@ func (t *terminal) begin(secret string) {
 		if interactive && result.err == nil && save != nil {
 			// Retain the same string as the client, never a copy in the UI.
 			// Only the explicit "close and remember" action writes the key.
-			result.remember = func() error { return save(secret) }
+			result.remember = func() error { return t.rememberLogin(secret, save) }
 		}
 		select {
 		case ch <- result:
@@ -184,6 +192,7 @@ func (t *terminal) begin(secret string) {
 }
 
 func (t *terminal) logout() {
+	t.guard.clear()
 	t.model.Keyboard.Clear()
 	t.closeSession()
 }
@@ -248,7 +257,7 @@ func (t *terminal) connected(r connection) {
 		m.ConfirmFull = true
 		return
 	}
-	t.showAccounts()
+	t.afterLogin()
 }
 
 func (t *terminal) frame(keys []window.Key) (*image.RGBA, bool) {
@@ -256,6 +265,12 @@ func (t *terminal) frame(keys []window.Key) (*image.RGBA, bool) {
 		t.startSound()
 	}
 	now := time.Now()
+	if handled, quit := t.securityFrame(keys, now); handled {
+		if quit {
+			return nil, true
+		}
+		return t.drawFrame(now, len(keys) != 0)
+	}
 	for _, key := range keys {
 		if t.pad != nil {
 			key = t.pad.Key(&t.model, key, now)
@@ -273,6 +288,8 @@ func (t *terminal) frame(keys []window.Key) (*image.RGBA, bool) {
 		}
 		t.play(cue)
 		switch effect {
+		case app.SaveSecurity:
+			t.saveSecuritySettings()
 		case app.SaveSound:
 			t.saveSound()
 		case app.Quit:
@@ -311,7 +328,9 @@ func (t *terminal) frame(keys []window.Key) (*image.RGBA, bool) {
 			t.saveMarket()
 		case app.Logout:
 			t.closeSession()
-		case app.ConfirmSession, app.UpdateAccounts:
+		case app.ConfirmSession:
+			t.afterLogin()
+		case app.UpdateAccounts:
 			t.showAccounts()
 		case app.OpenAccount:
 			t.tradeSounds = tradeSounds{}
@@ -331,6 +350,10 @@ func (t *terminal) frame(keys []window.Key) (*image.RGBA, bool) {
 				t.feed = nil
 			}
 			t.showAccounts()
+		}
+		if t.model.Security.Modal() {
+			// A button that opens the editor cannot also enter a code.
+			return t.drawFrame(now, true)
 		}
 	}
 	beforeError := t.model.Error
@@ -363,11 +386,15 @@ func (t *terminal) frame(keys []window.Key) (*image.RGBA, bool) {
 	}
 	t.pollBook(now)
 	t.holdSound()
+	return t.drawFrame(now, len(keys) != 0)
+}
+
+func (t *terminal) drawFrame(now time.Time, input bool) (*image.RGBA, bool) {
 	if !now.Before(t.nextFrame) && ui.Animating(&t.model) {
 		t.model.Spinner = (t.model.Spinner + 1) % 16
 		t.dirty = true
 	}
-	if !t.dirty || len(keys) == 0 && now.Before(t.nextFrame) {
+	if !t.dirty || !input && now.Before(t.nextFrame) {
 		return nil, false
 	}
 	t.dirty = false

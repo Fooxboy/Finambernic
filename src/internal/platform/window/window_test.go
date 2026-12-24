@@ -26,3 +26,26 @@ func TestFrameClockCancelsInterruptedHold(t *testing.T) {
 		}
 	}
 }
+
+func TestFrameClockLockBarrier(t *testing.T) {
+	now := time.Now()
+	for _, tt := range []struct {
+		name       string
+		gap        time.Duration
+		keys, want []Key
+	}{
+		{"normal", time.Millisecond, []Key{Up}, []Key{Up}},
+		{"slow frame", 2*time.Second - time.Nanosecond, nil, []Key{CancelHold}},
+		{"sleep", 2 * time.Second, []Key{Accept, Back}, []Key{LockEvent, CancelHold}},
+		{"clock reversed", -time.Second, nil, []Key{LockEvent, CancelHold}},
+		{"resume", time.Millisecond, []Key{Accept, LockEvent, CancelHold, Up}, []Key{LockEvent, CancelHold}},
+		{"close", time.Minute, []Key{Close, LockEvent, Right, LockEvent}, []Key{LockEvent, CancelHold, Close}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			clock := frameClock{last: now, watchSleep: true}
+			if got := clock.check(tt.keys, now.Add(tt.gap)); !slices.Equal(got, tt.want) {
+				t.Fatalf("got %v want %v", got, tt.want)
+			}
+		})
+	}
+}

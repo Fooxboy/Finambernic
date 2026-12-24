@@ -18,10 +18,23 @@ func (m *Model) HandleInput(k Key, now time.Time) (Effect, sound.Cue) {
 
 func (m *Model) inputCue(prev *Model, k Key, effect Effect) sound.Cue {
 	switch {
-	case k == ReleaseAccept || k == CancelHold || k == Close || effect == Quit || effect == SaveAndQuit:
+	case prev.Security.Modal() || k == ReleaseAccept || k == CancelHold || k == Close || effect == Quit || effect == SaveAndQuit:
 		return sound.Silent
 	case effect == PreviewSound:
 		return m.Sound.Preview
+	case m.Security.Screen != prev.Security.Screen:
+		if m.Sound.Open || prev.Sound.Open {
+			return sound.Tab
+		}
+		if m.Security.Screen == SecurityNone {
+			return sound.Back
+		}
+		return sound.Open
+	case m.Security.Screen == SecuritySettings:
+		if m.Security.Field != prev.Security.Field || effect == SaveSecurity {
+			return sound.Tick
+		}
+		return sound.Silent
 	case m.Sound.Open != prev.Sound.Open:
 		if m.Sound.Open {
 			return sound.Open

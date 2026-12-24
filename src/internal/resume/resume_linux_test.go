@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/Fooxboy/Finambernic/src/internal/pin"
 )
 
 func TestKeyring(t *testing.T) {
@@ -58,11 +60,26 @@ func TestKeyring(t *testing.T) {
 		t.Fatalf("writer: %v, %s", err, out)
 	}
 	check(fixture)
-	next := strings.Repeat("x", maxSize)
+	_, key, err := pin.New(pin.Code{8, 2, 1, 3, 5, 6}, pin.Settings{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	token := strings.Repeat("x", 4096)
+	next, err := key.Seal(token)
+	if err != nil || len(next) != maxSize {
+		t.Fatal("incorrect envelope size", len(next), err)
+	}
 	if err := Save(next); err != nil {
 		t.Fatal("replace:", err)
 	}
 	check(next)
+	saved, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opened, err := key.Open(saved); err != nil || opened != token {
+		t.Fatal("cannot reopen protected login", err)
+	}
 	id, err := find()
 	if err != nil || id == 0 {
 		t.Fatal("missing replacement key:", err)

@@ -16,6 +16,7 @@ func TestSoundMenuVolumeAndReturn(t *testing.T) {
 	press(t, &m, Right, None, Instrument)
 	section := m.Menu.Item
 	press(t, &m, Prev, None, Instrument)
+	press(t, &m, Next, None, Instrument)
 	s := &m.Sound
 	if !s.Open || !m.Menu.Open || s.Field != SoundVolume || s.Settings.Volume != 50 {
 		t.Fatal("expected the volume control to be focused at 50%")
@@ -39,11 +40,13 @@ func TestSoundMenuVolumeAndReturn(t *testing.T) {
 		t.Fatal("return lost the previous menu position")
 	}
 	press(t, &m, Prev, None, Instrument)
+	press(t, &m, Next, None, Instrument)
 	press(t, &m, Left, None, Instrument)
 	press(t, &m, Right, None, Instrument)
 	press(t, &m, Help, None, Instrument)
 	s.SaveError = true
 	press(t, &m, Prev, None, Instrument)
+	press(t, &m, Next, None, Instrument)
 	press(t, &m, Help, SaveSound, Instrument)
 	press(t, &m, Help, None, Instrument)
 	if s.Open || m.Menu.Open || m.Selected() != symbol || !m.Depth.Active || m.Period != 1 {
@@ -62,6 +65,7 @@ func TestSoundMenuCategoriesAndPreview(t *testing.T) {
 	s.Settings = sound.DefaultSettings()
 	press(t, &m, Help, None, Instrument)
 	press(t, &m, Prev, None, Instrument)
+	press(t, &m, Next, None, Instrument)
 	for _, tc := range []struct {
 		field SoundField
 		cue   sound.Cue
@@ -119,6 +123,7 @@ func TestSoundMenuSurvivesPortfolioChange(t *testing.T) {
 	m.Sound.Settings = sound.DefaultSettings()
 	press(t, &m, Help, None, Instrument)
 	press(t, &m, Prev, None, Instrument)
+	press(t, &m, Next, None, Instrument)
 	press(t, &m, Right, None, Instrument)
 	m.SetPortfolio(samplePortfolio())
 	press(t, &m, Back, SaveSound, Holdings)

@@ -175,7 +175,7 @@ func (m *Model) AdvanceHold(now time.Time) Effect {
 	if h.started.IsZero() {
 		return None
 	}
-	if !m.reviewing() || m.Help || now.Before(h.last) || now.Sub(h.last) > 500*time.Millisecond {
+	if m.Security.Modal() || !m.reviewing() || m.Help || now.Before(h.last) || now.Sub(h.last) > 500*time.Millisecond {
 		*h = Hold{}
 		return None
 	}

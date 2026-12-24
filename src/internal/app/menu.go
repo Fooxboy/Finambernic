@@ -33,7 +33,7 @@ func (m *Model) canOpenMenu() bool {
 		return false
 	}
 	switch m.Page {
-	case Holdings, Market, Analytics, Cash, Instrument, Operations:
+	case Accounts, Holdings, Market, Analytics, Cash, Instrument, Operations:
 		return true
 	}
 	return false
@@ -41,6 +41,8 @@ func (m *Model) canOpenMenu() bool {
 
 func (m *Model) currentSection() Section {
 	switch m.Page {
+	case Accounts:
+		return NavAccounts
 	case Market:
 		if m.Market.Tab == 1 {
 			return NavFavorites
@@ -79,14 +81,33 @@ func (m *Model) MenuSymbol() string {
 
 func (m *Model) menuInput(k Key, now time.Time) Effect {
 	if m.Sound.Open {
-		return m.Sound.input(k)
+		effect := m.Sound.input(k)
+		if k == Prev {
+			m.Security.open()
+		}
+		return effect
+	}
+	if m.Security.Screen == SecuritySettings {
+		return m.securitySettingsInput(k)
+	}
+	if m.Page == Accounts {
+		// No account feed exists yet. Only device settings and help are available.
+		switch k {
+		case Accept, Back, Help:
+			m.Menu.Open = false
+		case Toggle:
+			m.Menu.Open, m.Help = false, true
+		case Prev:
+			m.Security.open()
+		}
+		return None
 	}
 	menu := &m.Menu
 	switch k {
 	case Help, Back:
 		menu.Open = false
 	case Prev:
-		m.Sound.open()
+		m.Security.open()
 	case Toggle:
 		menu.Open, m.Help = false, true
 	case ActionY:

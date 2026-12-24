@@ -2,7 +2,9 @@ package ui
 
 import (
 	"fmt"
+	"image"
 	"image/color"
+	"image/draw"
 
 	"github.com/Fooxboy/Finambernic/src/internal/app"
 )
@@ -16,14 +18,14 @@ func (p *Renderer) navigation(m *app.Model) {
 	p.text(56, 40, -25, ink, "Меню")
 	p.label(149, 38, 16, 102, muted, p.Version)
 	if m.Sound.SaveError {
-		p.text(255, 37, 16, chartDown, "Настройки звука не сохранены")
+		p.text(248, 37, 15, chartDown, "Звук не сохранён")
 	} else if m.Account >= 0 && m.Account < len(m.Accounts) {
 		name, _ := accountLabels(m.Accounts[m.Account])
-		p.label(260, 37, 17, 225, muted, name)
+		p.label(255, 37, 17, 175, muted, name)
 	}
-	p.marketBadge(498, 16, 34, p.key("Q", "L1"))
-	p.speakerIcon(543, 29, &m.Sound)
-	p.text(579, 35, -16, ink, "Звук")
+	p.marketBadge(448, 16, 34, p.key("Q", "L1"))
+	p.gear(504, 29)
+	p.text(526, 36, -17, ink, "Настройки")
 	depth := "Выбрать бумагу"
 	if symbol := m.MenuSymbol(); symbol != "" {
 		depth = displaySymbol(symbol)
@@ -43,6 +45,10 @@ func (p *Renderer) navigation(m *app.Model) {
 		app.NavOperations: {"История", history},
 		app.NavAccounts:   {"Счета", "Выбрать счёт"},
 	}
+	if m.Page == app.Accounts {
+		items[app.NavHoldings].detail = "Позиции"
+		items[app.NavFavorites].detail = "Мой список"
+	}
 	for i, it := range items {
 		x, y := 16+(i%app.MenuColumns)*206, 61+(i/app.MenuColumns)*125
 		key := app.Section(i)
@@ -56,12 +62,29 @@ func (p *Renderer) navigation(m *app.Model) {
 		p.menuIcon(key, x+98, y+32)
 		p.text(x+98-p.width(-20, it.title)/2, y+77, -20, fg, it.title)
 		p.label(x+98-min(88, p.width(16, it.detail)/2), y+99, 16, 176, muted, it.detail)
+		if m.Page == app.Accounts && key != app.NavAccounts {
+			shade := image.NewUniform(color.RGBA{R: 8, G: 9, B: 12, A: 138})
+			draw.Draw(p.img, image.Rect(x+2, y+2, x+194, y+113), shade, image.Point{}, draw.Over)
+		}
+	}
+	if m.Page == app.Accounts {
+		p.footer(p.key("Q", "L1"), "Настройки", "X", "Помощь", p.key("Esc", "B"), "К счетам")
+		return
 	}
 	keys := []string{"↑↓ ←→", "Выбор", p.key("Enter", "A"), "Открыть", "X", "Помощь"}
 	if m.Page == app.Holdings {
 		keys = append(keys, "Y", "Обновить")
 	}
 	p.footer(append(keys, p.key("Esc", "B"), "Назад")...)
+}
+
+func (p *Renderer) gear(x, y int) {
+	for _, d := range []image.Point{{0, -10}, {7, -7}, {10, 0}, {7, 7}, {0, 10}, {-7, 7}, {-10, 0}, {-7, -7}} {
+		p.round(x+d.X-2, y+d.Y-2, 5, 5, 1, gold)
+	}
+	p.round(x-9, y-9, 19, 19, 9, gold)
+	p.round(x-6, y-6, 13, 13, 6, base)
+	p.round(x-3, y-3, 7, 7, 3, gold)
 }
 
 // Each glyph is drawn at the console's native scale. The built-in typeface

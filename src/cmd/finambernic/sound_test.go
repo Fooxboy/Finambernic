@@ -44,7 +44,7 @@ func soundDevice(t *testing.T) (*terminal, *testSpeaker) {
 func TestSoundControls(t *testing.T) {
 	term, out := soundDevice(t)
 	m := &term.model
-	term.frame([]app.Key{app.Help, app.Prev, app.Left, app.Up})
+	term.frame([]app.Key{app.Help, app.Prev, app.Next, app.Left, app.Up})
 	if !m.Sound.Open || m.Sound.Field != app.SoundPreview || m.Sound.Settings.Volume != 40 {
 		t.Fatal("could not adjust volume")
 	}
@@ -61,7 +61,7 @@ func TestSoundControls(t *testing.T) {
 	if err != nil || got != m.Sound.Settings || !m.Menu.Open || m.Sound.Open {
 		t.Fatal("back should save sound settings and return to menu", err)
 	}
-	term.frame([]app.Key{app.Prev, app.Left, app.Left, app.Left, app.Left})
+	term.frame([]app.Key{app.Prev, app.Next, app.Left, app.Left, app.Left, app.Left})
 	calls := out.calls
 	term.frame([]app.Key{app.Accept, app.Down, app.Down, app.Back})
 	if calls != out.calls || out.stops == 0 {
@@ -76,7 +76,7 @@ func TestSoundControls(t *testing.T) {
 func TestSoundCloseAndDeviceFailure(t *testing.T) {
 	term, out := soundDevice(t)
 	out.fail = true
-	_, quit := term.frame([]app.Key{app.Help, app.Prev, app.Right})
+	_, quit := term.frame([]app.Key{app.Help, app.Prev, app.Next, app.Right})
 	if quit || !term.model.Sound.Unavailable || term.audio.output != nil || out.closes != 1 || out.calls != 1 {
 		t.Fatal("audio failure should disable playback and keep the app usable")
 	}
@@ -148,7 +148,7 @@ func TestSoundDummyStartup(t *testing.T) {
 	if term.audio.last != sound.Startup || term.audio.output == nil {
 		t.Fatal("no SDL startup sound")
 	}
-	term.frame([]app.Key{app.Help, app.Prev, app.Up})
+	term.frame([]app.Key{app.Help, app.Prev, app.Next, app.Up})
 	for c := sound.Tick; c <= sound.Cancelled; c++ {
 		term.model.Sound.Preview = c
 		term.frame([]app.Key{app.Accept, app.ReleaseAccept})

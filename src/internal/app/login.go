@@ -21,7 +21,7 @@ type Pairing struct {
 func (m *Model) ResetLogin() {
 	m.Keyboard.Clear()
 	m.Sound.Open = false
-	*m = Model{Interactive: m.Interactive, CanResume: m.CanResume, Sound: m.Sound}
+	*m = Model{Interactive: m.Interactive, CanResume: m.CanResume, Sound: m.Sound, Security: m.Security}
 }
 
 func (m *Model) exitInput(k Key) Effect {

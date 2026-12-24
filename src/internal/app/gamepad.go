@@ -9,6 +9,9 @@ type Gamepad struct {
 }
 
 func (g *Gamepad) Key(m *Model, key Key, now time.Time) Key {
+	if m.Security.Modal() {
+		return key
+	}
 	last := g.lastA
 	if key == Accept {
 		g.lastA = now

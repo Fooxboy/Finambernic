@@ -20,15 +20,16 @@ func TestSoundScreens(t *testing.T) {
 		m.Handle(app.Help)
 		tradeFrame(t, p, &m, "sound-menu")
 		m.Handle(app.Prev)
+		m.Handle(app.Next)
 		tradeFrame(t, p, &m, "sound")
-		if Animating(&m) || p.img.RGBAAt(30, 60) != gold || p.img.RGBAAt(340, 90) != gold || p.img.RGBAAt(370, 90) != edge {
+		if !s.Open || Animating(&m) || p.img.RGBAAt(30, 112) != gold || p.img.RGBAAt(340, 137) != gold || p.img.RGBAAt(370, 137) != edge {
 			t.Fatal("unexpected volume level or focus")
 		}
 		m.Handle(app.Down)
 		m.Handle(app.Down)
 		m.Handle(app.Accept)
 		tradeFrame(t, p, &m, "sound-trading")
-		if p.img.RGBAAt(30, 183) != gold || p.img.RGBAAt(565, 206) != muted {
+		if p.img.RGBAAt(30, 216) != gold || p.img.RGBAAt(565, 237) != muted {
 			t.Fatal("disabled category indicator missing")
 		}
 		m.Handle(app.Right)

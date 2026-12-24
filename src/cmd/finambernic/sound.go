@@ -26,7 +26,7 @@ type feedback struct {
 	link    connectionSounds
 }
 
-func (t *terminal) initSound() {
+func deviceFile(name string) string {
 	dir := ""
 	if desktop {
 		if root := os.Getenv("LOCALAPPDATA"); root != "" {
@@ -38,9 +38,14 @@ func (t *terminal) initSound() {
 			dir = filepath.Dir(exe)
 		}
 	}
-	if dir != "" {
-		t.audio.path = filepath.Join(dir, "sound.json")
+	if dir == "" {
+		return ""
 	}
+	return filepath.Join(dir, name)
+}
+
+func (t *terminal) initSound() {
+	t.audio.path = deviceFile("sound.json")
 	t.audio.start = true
 	settings, err := sound.Load(t.audio.path)
 	t.model.Sound.Settings = settings

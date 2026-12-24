@@ -13,7 +13,8 @@ import (
 const (
 	ring      = unix.KEY_SPEC_USER_KEYRING
 	ownerOnly = 0x003f0000 // KEY_USR_ALL, no possessor, group or other rights
-	maxSize   = 4096
+	// Room for a 4096-byte token plus authenticated encryption and base64.
+	maxSize = 5506
 )
 
 var description = "com.github.Fooxboy.Finambernic:resume:v1"
@@ -92,8 +93,16 @@ func Save(secret string) error {
 	}
 	buf := []byte(secret)
 	defer clear(buf)
-	if _, err := unix.KeyctlBuffer(unix.KEYCTL_UPDATE, id, buf, 0); err != nil {
+	// KEYCTL_UPDATE on the stock kernel rejects payloads larger than a
+	// page. ADD_KEY updates the same writable "user" key by description.
+	updated, err := unix.AddKey("user", description, buf, stage)
+	if err != nil {
 		return err
+	}
+	if updated != id {
+		unix.KeyctlInt(unix.KEYCTL_REVOKE, updated, 0, 0, 0)
+		unix.KeyctlInt(unix.KEYCTL_UNLINK, updated, stage, 0, 0)
+		return unix.EACCES
 	}
 	if _, err := unix.KeyctlInt(unix.KEYCTL_LINK, id, ring, 0, 0); err != nil {
 		unix.KeyctlInt(unix.KEYCTL_REVOKE, id, 0, 0, 0)

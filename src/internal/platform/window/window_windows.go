@@ -77,10 +77,19 @@ var virtualKeys = map[uintptr]Key{
 	'X': Toggle, 'Y': ActionY, 'Q': Prev, 'E': Next, 'R': Refresh, 'O': OrdersKey,
 }
 
+// Treat the labelled keys as data only on PIN screens. In particular,
+// Escape is not a B press and Enter is not an A press.
+var pinKeys = map[uintptr]Key{
+	0x26: Up, 0x28: Down, 0x25: Left, 0x27: Right,
+	'A': Accept, 'B': Back, 'X': Toggle, 'Y': ActionY,
+	0x08: Prev, 'Q': Prev, 0x70: Help, 'O': OrdersKey,
+}
+
 type desktop struct {
 	keys   []Key
 	pixels []byte
 	search func() bool
+	pin    func() bool
 }
 
 // While typing a query, X/Y/Q/E/O/R are text, never trading shortcuts.
@@ -90,7 +99,15 @@ var searchKeys = map[uintptr]Key{
 	0x70: Help, 0x71: Prev, 0x72: Next,
 }
 
-func (d *desktop) typing() bool { return d.search != nil && d.search() }
+func (d *desktop) enteringPIN() bool { return d.pin != nil && d.pin() }
+func (d *desktop) typing() bool      { return !d.enteringPIN() && d.search != nil && d.search() }
+
+func (d *desktop) interrupt() {
+	if d.pin != nil {
+		d.keys = append(d.keys, LockEvent)
+	}
+	d.keys = append(d.keys, CancelHold)
+}
 
 func (d *desktop) proc(hwnd, msg, wp, lp uintptr) uintptr {
 	switch msg {
@@ -98,6 +115,12 @@ func (d *desktop) proc(hwnd, msg, wp, lp uintptr) uintptr {
 		d.keys = append(d.keys, Close)
 		return 0
 	case 0x0100: // WM_KEYDOWN, bit 30 marks repeats
+		if d.enteringPIN() {
+			if key := pinKeys[wp]; key != 0 && lp&(1<<30) == 0 {
+				d.keys = append(d.keys, key)
+			}
+			return 0
+		}
 		keys := virtualKeys
 		if d.typing() {
 			keys = searchKeys
@@ -113,17 +136,23 @@ func (d *desktop) proc(hwnd, msg, wp, lp uintptr) uintptr {
 		}
 		return 0
 	case 0x0101, 0x0105: // WM_KEYUP, WM_SYSKEYUP (Alt pressed after Enter)
+		if d.enteringPIN() {
+			return 0
+		}
 		if virtualKeys[wp] == Accept {
 			d.keys = append(d.keys, ReleaseAccept)
 			return 0
 		}
-	case 0x0008, 0x0211, 0x0231: // WM_KILLFOCUS, WM_ENTERMENULOOP, WM_ENTERSIZEMOVE
+	case 0x0008: // WM_KILLFOCUS
+		d.interrupt()
+		return 0
+	case 0x0211, 0x0231: // WM_ENTERMENULOOP, WM_ENTERSIZEMOVE
 		d.keys = append(d.keys, CancelHold)
 		return 0
 	case 0x0218: // WM_POWERBROADCAST
 		switch wp {
 		case 4, 6, 7, 18: // suspend, resume critical, resume, resume automatic
-			d.keys = append(d.keys, CancelHold)
+			d.interrupt()
 			return 1
 		}
 	case 0x000f: // WM_PAINT
@@ -197,7 +226,7 @@ func initialBounds() windows.Rect {
 
 // Run owns a single Win32 thread and drives frame from a 30ms timer. A nil
 // image keeps the current pixels. Returning true ends the message loop.
-func Run(frame func([]Key) (*image.RGBA, bool), search func() bool) error {
+func Run(frame func([]Key) (*image.RGBA, bool), search func() bool, pin ...func() bool) error {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	aware := user32.NewProc("SetThreadDpiAwarenessContext")
@@ -210,7 +239,7 @@ func Run(frame func([]Key) (*image.RGBA, bool), search func() bool) error {
 	if err := windows.GetModuleHandleEx(windows.GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, nil, &instance); err != nil {
 		return err
 	}
-	d := &desktop{pixels: make([]byte, frameWidth*frameHeight*4), search: search}
+	d := &desktop{pixels: make([]byte, frameWidth*frameHeight*4), search: search, pin: pinInput(pin)}
 	// NewCallback retains the receiver for the lifetime of the process.
 	defer func() { clear(d.pixels); *d = desktop{} }()
 	title, _ := windows.UTF16PtrFromString("Finambernic")
@@ -235,7 +264,7 @@ func Run(frame func([]Key) (*image.RGBA, bool), search func() bool) error {
 	defer user32.NewProc("KillTimer").Call(hwnd, 1)
 	user32.NewProc("ShowWindow").Call(hwnd, 1)
 	var msg message
-	var clock frameClock
+	clock := frameClock{watchSleep: d.pin != nil}
 	for {
 		r, _, err := getMessage.Call(uintptr(unsafe.Pointer(&msg)), 0, 0, 0)
 		switch int32(r) {
@@ -252,6 +281,7 @@ func Run(frame func([]Key) (*image.RGBA, bool), search func() bool) error {
 			continue
 		}
 		img, stop := frame(clock.check(d.keys, time.Now()))
+		clear(d.keys)
 		d.keys = d.keys[:0]
 		if stop {
 			return nil

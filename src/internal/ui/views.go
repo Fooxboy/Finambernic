@@ -14,6 +14,11 @@ import (
 
 func (p *Renderer) Draw(m *app.Model) *image.RGBA {
 	p.box(0, 0, 640, 480, base)
+	// Never composite a lock over a portfolio, login QR or exit dialog.
+	if m.Security.Screen != app.SecurityNone {
+		p.security(&m.Security, m.Spinner)
+		return p.img
+	}
 	switch {
 	case m.Menu.Open:
 		p.navigation(m)
@@ -116,6 +121,9 @@ func (p *Renderer) logoutDialog(leave, interactive bool, problem string) {
 
 // Animate only placeholders visible on the current screen.
 func Animating(m *app.Model) bool {
+	if m.Security.Screen != app.SecurityNone {
+		return m.Security.Busy
+	}
 	if m.Help || m.Menu.Open || m.ConfirmLogout {
 		return false
 	}
@@ -325,7 +333,7 @@ func (p *Renderer) accounts(m *app.Model) {
 	if m.CanResume {
 		exit = "Выход…"
 	}
-	p.footer("↑ ↓", "Выбор", p.key("Enter", "A"), "Портфель", p.key("R", "Y"), "Обновить", p.key("Esc", "B"), exit)
+	p.footer("↑ ↓", "Выбор", p.key("Enter", "A"), "Портфель", p.key("R", "Y"), "Обновить", p.key("F1", "Start"), "Меню", p.key("Esc", "B"), exit)
 }
 
 func (p *Renderer) selection(y, h int, active bool) {
@@ -425,6 +433,22 @@ func (p *Renderer) connectHelp() {
 func (p *Renderer) help(m *app.Model) {
 	p.logo(19, 10)
 	p.text(56, 35, -24, ink, "Управление")
+	if m.Page == app.Accounts {
+		for i, row := range [][2]string{
+			{"↑ ↓", "Выбрать счёт"},
+			{p.key("Enter", "A"), "Открыть портфель"},
+			{p.key("R", "Y"), "Обновить оценку счетов"},
+			{p.key("F1", "Start"), "Открыть меню"},
+			{p.key("F1, Q", "Start, L1"), "Настройки безопасности и звука"},
+			{p.key("Esc", "B"), "Выйти или закрыть приложение"},
+		} {
+			p.text(24, 91+42*i, -18, gold, row[0])
+			p.text(140, 91+42*i, 18, ink, row[1])
+		}
+		p.text(24, 382, 17, muted, "Остальные разделы станут доступны после выбора счёта.")
+		p.footer(p.key("Esc", "B"), "Назад", p.key("F1", "Start"), "Закрыть подсказку")
+		return
+	}
 	lines := [][2]string{
 		{"↑ ↓", "Выбор строки"},
 		{"← →", "Листать портфель по четыре строки"},

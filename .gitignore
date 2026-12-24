@@ -5,6 +5,8 @@
 /.env.*
 finam.txt
 accounts.json
+security.json
+.pin-*.tmp
 pending-orders/
 watchlists/
 private/
