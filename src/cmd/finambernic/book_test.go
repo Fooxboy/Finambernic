@@ -218,3 +218,84 @@ func TestBookCancellationLostReply(t *testing.T) {
 		t.Fatal("fill racing cancellation was not shown")
 	}
 }
+
+func TestBookCancelReturnsToOriginalPage(t *testing.T) {
+	src := sampleTrader()
+	src.rows = []order.State{src.current}
+	term := bookDevice(t, src, testJournal(t))
+	m := &term.model
+	m.Portfolio = src.portfolio()
+	drive(t, term, app.Prev)
+	if m.Page != app.Cash {
+		t.Fatal("cash page did not open")
+	}
+	drive(t, term, app.OrdersKey)
+	drive(t, term, app.Accept, app.ReleaseAccept)
+	drive(t, term, app.Accept, app.ReleaseAccept)
+	confirm(t, term)
+	if len(src.canceled) != 1 || m.Book.Current.Status != order.Canceled {
+		t.Fatal("cancel failed")
+	}
+	drive(t, term, app.Back)
+	drive(t, term, app.Back)
+	if m.Book.Mode != 0 || m.Page != app.Cash {
+		t.Fatal("lost original screen after cancellation")
+	}
+}
+
+func TestBookConflictingValidityKeepsPendingIntent(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		stop, legacy bool
+	}{
+		{"day order", false, false},
+		{"stop expiry", true, false},
+		{"old journal day order", false, true},
+		{"old journal stop expiry", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src, j := sampleTrader(), testJournal(t)
+			cmd, err := commandFor(reviewTicket(t, src), "first")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.stop {
+				cmd.Kind, cmd.StopPrice, cmd.Condition = order.StopLimit, "23", order.LastUp
+			}
+			s := intent(cmd, time.Now().UTC())
+			if s.Validity != order.DayValidity(cmd.Kind) {
+				t.Fatal("intent missing validity")
+			}
+			if tc.legacy {
+				s.Validity = order.Validity{}
+			}
+			if err := j.record(s); err != nil {
+				t.Fatal(err)
+			}
+			p := journalEntries(t, j, "first", 1)[0]
+			if p.Validity != s.Validity {
+				t.Fatal("journal lost validity")
+			}
+			r := s
+			r.ID, r.Status, r.Validity = "broker", order.StatusNew, order.DayValidity(cmd.Kind)
+			if tc.stop {
+				r.ValidBefore = 2
+			} else {
+				r.TimeInForce = 2
+			}
+			src.rows = []order.State{r}
+			if got := readList(t.Context(), src, j, "first"); got.failed || len(got.rows) != 2 || !got.rows[1].Uncertain {
+				t.Fatal("conflicting validity reconciled through order list")
+			}
+			if !readDetail(t.Context(), src, j, "first", p).failed {
+				t.Fatal("conflicting validity reconciled through order details")
+			}
+			journalEntries(t, j, "first", 1)
+			src.rows[0].Validity = order.DayValidity(cmd.Kind)
+			if got := readList(t.Context(), src, j, "first"); got.failed || len(got.rows) != 1 || got.rows[0].Uncertain {
+				t.Fatal("matching day order did not reconcile")
+			}
+			journalEntries(t, j, "first", 0)
+		})
+	}
+}

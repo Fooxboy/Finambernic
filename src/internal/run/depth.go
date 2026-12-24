@@ -122,6 +122,16 @@ func depthExpired(now, at time.Time) bool {
 	return now.Sub(at) > depthExpiry || wall > depthExpiry || wall < -time.Second
 }
 
+// A permanent failure disables only the affected endpoint for this visit.
+// For example, the account can retain snapshot access without live depth.
+func stopDepthReads(err error) bool {
+	switch status.Code(err) {
+	case codes.Unauthenticated, codes.PermissionDenied, codes.ResourceExhausted, codes.InvalidArgument, codes.Unimplemented:
+		return true
+	}
+	return false
+}
+
 func (d *depthLoad) stream(ctx context.Context, src depthSource) {
 	delay := depthInterval
 	for ctx.Err() == nil {
@@ -149,9 +159,8 @@ func (d *depthLoad) stream(ctx context.Context, src depthSource) {
 			delay = depthInterval
 		}
 		d.mu.Unlock()
-		switch status.Code(err) {
-		case codes.PermissionDenied, codes.InvalidArgument, codes.Unimplemented:
-			return // The snapshot RPC may still be available.
+		if stopDepthReads(err) {
+			return
 		}
 		select {
 		case <-ctx.Done():
@@ -164,11 +173,15 @@ func (d *depthLoad) stream(ctx context.Context, src depthSource) {
 
 // One bounded reader per resource. Keep the existing feed-wide concurrency
 // limit and space calls from completion so slow RPCs cannot create bursts.
-func (f *Feed) depthReads(ctx context.Context, read func(context.Context)) {
+func (f *Feed) depthReads(ctx context.Context, read func(context.Context) error) {
 	for ctx.Err() == nil {
 		call, cancel := context.WithTimeout(ctx, 6*time.Second)
-		f.batch(call, 1, func(int) { read(call) })
+		var err error
+		f.batch(call, 1, func(int) { err = read(call) })
 		cancel()
+		if stopDepthReads(err) {
+			return
+		}
 		select {
 		case <-ctx.Done():
 			return
@@ -178,15 +191,15 @@ func (f *Feed) depthReads(ctx context.Context, read func(context.Context)) {
 }
 
 func (f *Feed) depthSnapshots(ctx context.Context, d *depthLoad, src depthSource) {
-	f.depthReads(ctx, func(call context.Context) {
+	f.depthReads(ctx, func(call context.Context) error {
 		d.mu.Lock()
 		rev, last := d.revision, d.lastLive
 		d.mu.Unlock()
 		if !last.IsZero() && time.Since(last) < depthInterval && !depthExpired(time.Now(), last) {
-			return
+			return nil
 		}
 		book, err := src.OrderBook(call, d.symbol)
-		if call.Err() != nil {
+		if err == nil {
 			err = call.Err()
 		}
 		snap := &depthSnapshot{data: book, at: time.Now()}
@@ -201,11 +214,12 @@ func (f *Feed) depthSnapshots(ctx context.Context, d *depthLoad, src depthSource
 			d.lastLive = time.Time{}
 		}
 		d.mu.Unlock()
+		return err
 	})
 }
 
 func (f *Feed) ownLimits(ctx context.Context, d *depthLoad, src ownOrdersSource) {
-	f.depthReads(ctx, func(call context.Context) {
+	f.depthReads(ctx, func(call context.Context) error {
 		rows, err := src.GetOrders(call, f.id)
 		l := &ownLimits{at: time.Now(), ok: err == nil && call.Err() == nil}
 		if l.ok {
@@ -223,5 +237,6 @@ func (f *Feed) ownLimits(ctx context.Context, d *depthLoad, src ownOrdersSource)
 		d.mu.Lock()
 		d.own = l
 		d.mu.Unlock()
+		return err
 	})
 }

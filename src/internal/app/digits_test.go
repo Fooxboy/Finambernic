@@ -23,6 +23,7 @@ func TestDigitsExactValue(t *testing.T) {
 		{"+9.023e+2", 1, "000000902,3", "902.3"},
 		{"3120E-2", 3, "000000031,200", "31.200"},
 		{"1e-9", 9, "000000000,000000001", "0.000000001"},
+		{"1.000000000004", 12, "000000001,000000000004", "1.000000000004"},
 		{"999999999.9999999990", 9, "999999999,999999999", "999999999.999999999"},
 	} {
 		d, err := NewDigits(tt.input, tt.scale)
@@ -46,7 +47,7 @@ func TestDigitsRejectsInvalidOrLossyInput(t *testing.T) {
 			t.Errorf("accepted %q", s)
 		}
 	}
-	for _, scale := range []int{-1, 10} {
+	for _, scale := range []int{-1, fractionDigits + 1} {
 		if _, err := NewDigits("1", scale); err == nil {
 			t.Errorf("accepted scale %d", scale)
 		}

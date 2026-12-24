@@ -88,6 +88,46 @@ func TestOrderSnapshot(t *testing.T) {
 	}
 }
 
+func TestQueuedReviewKeepsOriginalAge(t *testing.T) {
+	for _, tc := range []struct {
+		name                  string
+		delay                 time.Duration
+		interrupted, accepted bool
+	}{
+		{"ready", 5 * time.Second, false, true},
+		{"expired in mailbox", 31 * time.Second, false, false},
+		{"focus lost", time.Second, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := sampleTrader()
+			term := bookDevice(t, f, testJournal(t))
+			m := &term.model
+			m.Page, m.Portfolio = app.Instrument, f.portfolio()
+			m.Ticket = reviewTicket(t, f)
+			m.Ticket.Stage = app.CheckingOrder
+			done := make(chan orderSnapshot, 1)
+			term.pending = orderLoad{account: m.Account, symbol: m.Selected(), result: done}
+			snap := readOrderData(t.Context(), f, "first", m.Selected(), false)
+			done <- snap
+			now := time.Now().Add(tc.delay)
+			if tc.interrupted {
+				m.HandleAt(app.CancelHold, now)
+			}
+			term.pollOrder(now)
+			if term.pending.result != nil {
+				t.Fatal("reply still pending")
+			}
+			if tc.accepted {
+				if m.Ticket.Stage != app.ReviewOrder || !m.Ticket.CheckedAt.Equal(snap.checkedAt) {
+					t.Fatal("review age reset on delivery")
+				}
+			} else if m.Ticket.Stage != app.EditOrder || m.Ticket.Message == "" || m.Ticket.Draft.Lots != 2 {
+				t.Fatal("expected interrupted review to return to the same draft")
+			}
+		})
+	}
+}
+
 func TestOrderLoadCancel(t *testing.T) {
 	term := testDevice(t)
 	s := sampleOrderSource()

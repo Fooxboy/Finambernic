@@ -11,6 +11,8 @@ import (
 	"github.com/Fooxboy/Finambernic/src/internal/app"
 	"github.com/Fooxboy/Finambernic/src/internal/domain"
 	"github.com/Fooxboy/Finambernic/src/internal/order"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 type depthTestSource struct {
@@ -76,6 +78,82 @@ func (s *depthTestSource) open(t *testing.T) (*Feed, *app.Model) {
 
 func bid(symbol string, price domain.Decimal) domain.Depth {
 	return domain.Depth{Symbol: symbol, Bids: []domain.DepthLevel{{Price: price, Size: "13"}}}
+}
+
+type depthFailures struct {
+	*testSource
+	streamErr, snapshotErr, ordersErr error
+	streams, snapshots, orders        int
+}
+
+func (s *depthFailures) SubscribeOrderBook(context.Context, string, func(domain.Depth) error) error {
+	s.streams++
+	return s.streamErr
+}
+
+func (s *depthFailures) OrderBook(_ context.Context, symbol string) (domain.Depth, error) {
+	s.snapshots++
+	return bid(symbol, "11"), s.snapshotErr
+}
+
+func (s *depthFailures) GetOrders(context.Context, string) ([]order.State, error) {
+	s.orders++
+	return nil, s.ordersErr
+}
+
+func TestDepthPermanentErrorsAreScopedToOneVisit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := &depthFailures{
+			testSource:  fixture("first", "A@EX"),
+			streamErr:   status.Error(codes.ResourceExhausted, "private"),
+			snapshotErr: status.Error(codes.Unauthenticated, "private"),
+			ordersErr:   status.Error(codes.PermissionDenied, "private"),
+		}
+		f := Start(t.Context(), s, "first", once)
+		defer f.Close()
+		m := &app.Model{Page: app.Holdings}
+		poll(f, m)
+		for visit := 1; visit <= 2; visit++ {
+			m.Page, m.Depth.Active = app.Instrument, true
+			poll(f, m)
+			synctest.Wait()
+			time.Sleep(time.Minute)
+			poll(f, m)
+			if s.streams != visit || s.snapshots != visit || s.orders != visit {
+				t.Fatalf("visit %d: stream=%d snapshot=%d orders=%d", visit, s.streams, s.snapshots, s.orders)
+			}
+			if m.Depth.OwnKnown || !strings.Contains(m.Depth.Problem, "доступ") || strings.Contains(m.Depth.Problem, "private") {
+				t.Fatal("expected unavailable book and own orders, without raw server errors")
+			}
+			m.Handle(app.Back)
+			poll(f, m)
+		}
+	})
+}
+
+func TestDepthQuotaDoesNotDisableOtherSources(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := &depthFailures{
+			testSource: fixture("first", "A@EX"),
+			streamErr:  status.Error(codes.ResourceExhausted, "private"),
+			ordersErr:  status.Error(codes.Unavailable, "private"),
+		}
+		f := Start(t.Context(), s, "first", once)
+		defer f.Close()
+		m := &app.Model{Page: app.Holdings}
+		poll(f, m)
+		m.Page, m.Depth.Active = app.Instrument, true
+		poll(f, m)
+		synctest.Wait()
+		time.Sleep(2 * depthInterval)
+		poll(f, m)
+		if s.streams != 1 || s.snapshots != 3 || s.orders != 3 {
+			t.Fatalf("stream=%d snapshot=%d orders=%d", s.streams, s.snapshots, s.orders)
+		}
+		if _, ok := m.Depth.Selected(); !ok || m.Depth.Streaming || m.Depth.OwnKnown {
+			t.Fatal("independent snapshot fallback failed")
+		}
+	})
 }
 
 func TestDepthStreamPriorityAndReconnect(t *testing.T) {

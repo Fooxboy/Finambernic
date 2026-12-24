@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/Fooxboy/Finambernic/src/internal/adapter/finam"
@@ -184,7 +185,7 @@ func TestSubmitReviewedTerms(t *testing.T) {
 		}
 		cmd := src.placed[0]
 		want := order.Command{AccountID: "first", ClientID: r.state.ClientID, Symbol: "S@X", Units: 10 * draft.Lots, Kind: draft.Kind, Side: draft.Side,
-			LimitPrice: draft.LimitPrice, StopPrice: draft.StopPrice, Condition: draft.Condition}
+			LimitPrice: draft.LimitPrice, StopPrice: draft.StopPrice, Condition: draft.Condition, SendBy: ticket.CheckedAt.Add(30 * time.Second)}
 		if cmd != want || len(cmd.ClientID) != 20 || cmd.Validate() != nil {
 			t.Fatal("wrong quantity, ID or price fields")
 		}
@@ -318,6 +319,107 @@ func TestSubmitSaleReservesOpenOrders(t *testing.T) {
 			journalEntries(t, j, "first", 0)
 		})
 	}
+}
+
+func TestSaleRechecksReviewedQuantityAndReservations(t *testing.T) {
+	for _, tc := range []struct {
+		name                    string
+		before, after, reserved domain.Decimal
+		listError, allowed      bool
+	}{
+		{"entire remaining position", "20", "20", "", false, false},
+		{"increased position", "110", "110", "", false, false},
+		{"late change", "100", "20", "", false, false},
+		{"same units", "100.00", "100.0", "", false, true},
+		{"late stop leaves enough", "100", "100", "80", false, true},
+		{"late stop reserves too much", "100", "100", "90", false, false},
+		{"second order list unavailable", "100", "100", "", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, j := sampleTrader(), testJournal(t)
+			ticket := reviewSide(t, f, order.Sell, false)
+			f.account.Positions[0].Quantity = &tc.before
+			broker := accountChangedDuringCheck{f, func(f *fakeTrader) {
+				f.account.Positions[0].Quantity = &tc.after
+				if tc.listError {
+					f.listErr = errors.New("list offline")
+				}
+				if tc.reserved != "" {
+					stop := sampleState()
+					stop.Side, stop.Kind, stop.Status = order.Sell, order.Stop, order.Watching
+					stop.Quantity, stop.Remaining = tc.reserved, tc.reserved
+					stop.LimitPrice, stop.StopPrice, stop.Condition = "", "20", order.LastDown
+					f.rows = []order.State{stop}
+				}
+			}}
+			r := submit(t.Context(), broker, j, "first", ticket)
+			if r.notSent == tc.allowed || (len(f.placed) == 1) != tc.allowed || len(f.placed) > 1 {
+				t.Fatalf("unexpected sale decision, writes=%d: %s", len(f.placed), r.message)
+			}
+			journalEntries(t, j, "first", 0)
+		})
+	}
+}
+
+func TestSubmitQuoteLifetimeIncludesSchedule(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		kind    order.Kind
+		side    order.Side
+		age     time.Duration
+		allowed bool
+	}{
+		{"stale ask", order.Market, order.Buy, 59 * time.Second, false},
+		{"stale bid", order.Market, order.Sell, 59 * time.Second, false},
+		{"stale last trade", order.StopLimit, order.Buy, 59 * time.Second, false},
+		{"fresh ask", order.Market, order.Buy, 55 * time.Second, true},
+		{"plain limit", order.Limit, order.Buy, 2 * time.Minute, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				f, j := sampleTrader(), testJournal(t)
+				ticket := reviewSide(t, f, tc.side, false)
+				ticket.Draft.Kind = tc.kind
+				stamp := f.now.Add(-tc.age)
+				switch tc.kind {
+				case order.Market:
+					ticket.Draft.LimitPrice = ""
+					if tc.side == order.Buy {
+						f.quote.AskTime = stamp
+					} else {
+						f.quote.BidTime = stamp
+					}
+				case order.StopLimit:
+					ticket.Draft.StopPrice, ticket.Draft.Condition = "23", order.LastUp
+					f.quote.Timestamp = stamp
+				case order.Limit:
+					f.quote.AskTime, f.quote.Timestamp = stamp, stamp
+				}
+				broker := accountChangedDuringCheck{f, func(f *fakeTrader) {
+					time.Sleep(3 * time.Second)
+					f.now = time.Now().UTC()
+				}}
+				r := submit(t.Context(), broker, j, "first", ticket)
+				if r.notSent == tc.allowed || (len(f.placed) == 1) != tc.allowed || len(f.placed) > 1 {
+					t.Fatalf("unexpected expiry decision, writes=%d: %s", len(f.placed), r.message)
+				}
+				if tc.allowed && tc.kind == order.Market && !f.placed[0].SendBy.Equal(stamp.Add(time.Minute)) {
+					t.Fatal("quote deadline did not reach adapter")
+				}
+				journalEntries(t, j, "first", 0)
+			})
+		})
+	}
+}
+
+func TestSubmitExpiredBeforeRPCReleasesIntent(t *testing.T) {
+	f, j := sampleTrader(), testJournal(t)
+	f.placeErr = finam.ErrOrderExpired
+	r := submit(t.Context(), f, j, "first", reviewTicket(t, f))
+	if !r.notSent || r.state.Uncertain || r.message == "" {
+		t.Fatal("expiry before gRPC should allow a new review")
+	}
+	journalEntries(t, j, "first", 0)
 }
 
 func TestCancelTradeRechecksState(t *testing.T) {

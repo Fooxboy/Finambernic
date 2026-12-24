@@ -22,6 +22,7 @@ func (k Kind) HasLimit() bool { return k == Limit || k == StopLimit }
 // The caller creates a new ClientID for each explicitly confirmed intent.
 type Command struct {
 	AccountID, ClientID, Symbol string
+	SendBy                      time.Time // Local deadline for starting the write, never sent to the broker.
 	Side                        Side
 	Kind                        Kind
 	Units                       int64
@@ -49,6 +50,26 @@ func checkPrices(k Kind, limit, stop domain.Decimal, cond Condition) error {
 		return errors.New("Лишнее условие активации.")
 	}
 	return nil
+}
+
+// Validity retains Finam's enum values, including unknown future values.
+// Zero means the broker omitted the field or a legacy journal lacked it.
+type Validity struct {
+	TimeInForce int32 `json:",omitempty"`
+	ValidBefore int32 `json:",omitempty"`
+}
+
+func DayValidity(kind Kind) Validity {
+	v := Validity{TimeInForce: 1} // TIME_IN_FORCE_DAY
+	if kind.HasStop() {
+		v.ValidBefore = 1 // VALID_BEFORE_END_OF_DAY
+	}
+	return v
+}
+
+func (v Validity) Compatible(other Validity) bool {
+	return (v.TimeInForce == 0 || other.TimeInForce == 0 || v.TimeInForce == other.TimeInForce) &&
+		(v.ValidBefore == 0 || other.ValidBefore == 0 || v.ValidBefore == other.ValidBefore)
 }
 
 // Status values match Finam's OrderStatus. Keep unfamiliar states visible
@@ -85,6 +106,7 @@ func (s Status) Final() bool {
 }
 
 type State struct {
+	Validity
 	Uncertain                                            bool // Local intent with no definitive broker reply yet.
 	AccountID, ID, ClientID, Symbol, TriggeredID         string
 	At                                                   time.Time

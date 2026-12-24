@@ -193,6 +193,7 @@ func TestReviewHoldRequiresNewPressAndOneContinuousSecond(t *testing.T) {
 			m := Model{Page: Instrument, Book: Book{Mode: tc.mode}}
 			if tc.mode == 0 {
 				m.Ticket.Stage = ReviewOrder
+				m.Ticket.Draft.Kind = order.Limit
 			}
 			if m.Hold.Armed || m.HandleAt(Right, start) != None || !m.Hold.Armed {
 				t.Fatal("unsafe default action")

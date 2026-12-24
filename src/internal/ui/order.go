@@ -13,7 +13,17 @@ import (
 
 // Keep the full tick precision on the ticket, including sub-kopeck quotes.
 func orderAmount(value *domain.Decimal, currency string) string {
-	s := portfolio.Format(value, 2, 9, false)
+	if value == nil {
+		return "—"
+	}
+	if strings.ContainsAny(string(*value), "eE") {
+		value = portfolio.ExactDecimal(portfolio.Rational(value))
+		if value == nil {
+			return "—"
+		}
+	}
+	_, fraction, _ := strings.Cut(string(*value), ".")
+	s := portfolio.Format(value, 2, max(2, len(fraction)), false)
 	if s == "—" || currency == "" {
 		return s
 	}
@@ -361,8 +371,10 @@ func (p *Renderer) orderFields(t *app.Ticket, e order.Estimate) {
 		fg := ink
 		cy := y + h/2 + 7
 		x, size := 319, -23
+		text := strings.Replace(value, "₽", "Р", 1)
 		if h < 60 {
-			x, size = 365, -19
+			// Give long, exact prices room before shrinking their step caption.
+			x, size = max(319, min(365, 575-23-p.width(-13, text))), -19
 		}
 		if focused {
 			fg = gold
@@ -375,12 +387,12 @@ func (p *Renderer) orderFields(t *app.Ticket, e order.Estimate) {
 		}
 		if h < 60 {
 			p.text(33, cy-1, -17, fg, title)
-			p.number(350, cy-1, 15, 145, true, muted, caption)
+			p.number(x-15, cy-1, 15, x-220, true, muted, caption)
 		} else {
 			p.text(33, y+27, -18, fg, title)
 			p.number(33, y+49, 16, 269, false, muted, caption)
 		}
-		w := min(575-x-23, p.width(size, strings.Replace(value, "₽", "Р", 1)))
+		w := min(575-x-23, p.width(size, text))
 		p.number((x+23+575-w)/2, cy, size, w, false, ink, value)
 		y += h + gap
 	}
@@ -516,7 +528,7 @@ func (p *Renderer) orderReview(m *app.Model, e order.Estimate, accent color.RGBA
 	}
 	if t.Message != "" {
 		note = t.Message
-	} else if warning := t.Warning(); warning != "" && d.Kind.HasLimit() {
+	} else if warning := t.Warning(); warning != "" {
 		note = warning
 	}
 	if d.Side == order.Buy {

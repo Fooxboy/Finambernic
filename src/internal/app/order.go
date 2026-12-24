@@ -39,6 +39,7 @@ type Ticket struct {
 	savedStop                 domain.Decimal
 	savedCondition            order.Condition
 	pendingFunds              *order.Funds
+	pendingQuote              *domain.Quote
 }
 
 func (t *Ticket) Active() bool  { return t.Stage != 0 }
@@ -90,7 +91,7 @@ func (t *Ticket) SetSnapshot(row portfolio.Row, funds order.Funds, now time.Time
 		return
 	}
 	t.Row, t.Funds, t.CheckedAt, t.Message = row, funds, now, ""
-	t.pendingFunds = nil
+	t.pendingFunds, t.pendingQuote = nil, nil
 	if first {
 		t.UseMargin, t.CheckMargin = false, false
 		var draft order.Draft
@@ -114,8 +115,19 @@ func (t *Ticket) SetSnapshot(row portfolio.Row, funds order.Funds, now time.Time
 		t.Stage = EditOrder
 		return
 	}
-	if _, err := t.Draft.Estimate(row); err != nil {
+	estimate, err := t.Draft.Estimate(row)
+	if err != nil {
 		t.Stage, t.Message = EditOrder, err.Error()
+		return
+	}
+	// A market estimate or either stop-limit price can come from outside
+	// the digit editor. Never offer confirmation for a price we cannot show.
+	if !priceFits(estimate.Price) || t.Draft.Kind == order.StopLimit && !priceFits(t.Draft.StopPrice) {
+		t.ReturnToEdit("Цена не помещается на экране. Заявка недоступна.")
+		return
+	}
+	if !t.quoteFresh(now) {
+		t.ReturnToEdit(staleQuote)
 		return
 	}
 	if t.Draft.Side == order.Buy {
@@ -125,6 +137,36 @@ func (t *Ticket) SetSnapshot(row portfolio.Row, funds order.Funds, now time.Time
 		}
 	}
 	t.Stage = ReviewOrder
+}
+
+func priceFits(price domain.Decimal) bool {
+	_, err := NewDigits(price, fractionDigits)
+	return err == nil
+}
+
+const staleQuote = "Нет свежей котировки. Нажмите X для новой проверки."
+
+func (t *Ticket) quoteFresh(now time.Time) bool {
+	_, fresh := order.QuoteLifetime(t.Row.Quote, t.Draft.Kind, t.Draft.Side, now)
+	return fresh
+}
+
+// ExpireReviewQuote disarms a frozen review even when no new ticks arrive.
+func (m *Model) ExpireReviewQuote(now time.Time) bool {
+	t := &m.Ticket
+	if m.Book.Mode != 0 || t.Stage != ReviewOrder {
+		return false
+	}
+	// The frame clock can be sampled just before the snapshot is applied.
+	if now.Before(t.CheckedAt) && t.CheckedAt.Sub(now) < time.Second {
+		now = t.CheckedAt
+	}
+	if t.quoteFresh(now) {
+		return false
+	}
+	m.Hold = Hold{}
+	t.ReturnToEdit(staleQuote)
+	return true
 }
 
 // Keep the confirmed amounts frozen until the user returns to the editor.
@@ -144,6 +186,9 @@ func (t *Ticket) UpdateFunds(a domain.Account) {
 
 func (t *Ticket) ReturnToEdit(reason string) {
 	t.Stage, t.Message = EditOrder, reason
+	if t.pendingQuote != nil {
+		t.Row.Quote, t.pendingQuote = *t.pendingQuote, nil
+	}
 	if t.pendingFunds != nil {
 		t.Funds, t.pendingFunds = *t.pendingFunds, nil
 		t.disableMissingMargin()
@@ -160,11 +205,18 @@ func (t *Ticket) disableMissingMargin() bool {
 }
 
 func (t *Ticket) updateQuote(q domain.Quote) {
-	if t.Stage != EditOrder && t.Stage != EditDigits {
+	// The feed supplies merged quotes. A side can disappear without the
+	// timestamp of the last trade changing.
+	if q.Symbol != t.Draft.Symbol || q.Timestamp.Before(t.Row.Quote.Timestamp) {
 		return
 	}
-	if q.Symbol == t.Draft.Symbol && q.Timestamp.After(t.Row.Quote.Timestamp) {
+	switch t.Stage {
+	case EditOrder, EditDigits:
 		t.Row.Quote = q
+	case ReviewOrder, CheckingOrder:
+		if t.pendingQuote == nil || !q.Timestamp.Before(t.pendingQuote.Timestamp) {
+			t.pendingQuote = &q
+		}
 	}
 }
 
@@ -220,21 +272,17 @@ func (t Ticket) Warning() string {
 			return err.Error()
 		}
 	}
+	asOf := t.CheckedAt
+	if t.Stage != ReviewOrder && t.Row.Quote.Timestamp.After(asOf) {
+		asOf = t.Row.Quote.Timestamp
+	}
+	if !t.quoteFresh(asOf) {
+		return staleQuote
+	}
 	if t.Draft.Kind == order.Stop {
 		return "Оценка по стоп-цене. Исполнение по рынку может отличаться."
 	}
 	if t.Draft.Kind == order.Market {
-		q := t.Row.Quote
-		stamp := q.AskTime
-		if t.Draft.Side == order.Sell {
-			stamp = q.BidTime
-		}
-		if stamp.IsZero() {
-			stamp = q.Timestamp
-		}
-		if stamp.IsZero() || t.CheckedAt.Sub(stamp) > time.Minute {
-			return "Котировка может быть устаревшей."
-		}
 		return "Цена исполнения может отличаться."
 	}
 	return ""

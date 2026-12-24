@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"bytes"
 	"image"
 	"image/png"
 	"os"
@@ -46,10 +47,53 @@ func TestOrderAmount(t *testing.T) {
 		{new(domain.Decimal("32")), "RUB", "32,00 ₽"},
 		{new(domain.Decimal("1234.56789")), "USD", "1 234,56789 USD"},
 		{new(domain.Decimal("0.000000001")), "RUB", "0,000000001 ₽"},
+		{new(domain.Decimal("1.0000000004")), "RUB", "1,0000000004 ₽"},
+		{new(domain.Decimal("4e-12")), "RUB", "0,000000000004 ₽"},
 	} {
 		if got := orderAmount(tc.value, tc.currency); got != tc.want {
 			t.Errorf("amount %q, want %q", got, tc.want)
 		}
+	}
+}
+
+func TestReviewShowsAdjacentTicksInBothStopLimitFields(t *testing.T) {
+	p, err := New(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const symbol = "TEST@X"
+	now := time.Unix(400, 0)
+	row := portfolio.Row{
+		Asset:    domain.Asset{Symbol: symbol, QuoteCurrency: "USD", Type: "EQUITIES", PriceCost: "1", Decimals: 12, MinStep: 1},
+		Params:   domain.AssetParams{Symbol: symbol, AccountID: "example", IsTradable: new(true), TradeLotSize: 1},
+		Position: domain.Position{Symbol: symbol, Quantity: new(domain.Decimal("10"))},
+		Quote:    domain.Quote{Symbol: symbol, Timestamp: now, Last: new(domain.Decimal("999999999.99"))},
+	}
+	render := func(limit, stop domain.Decimal) []byte {
+		t.Helper()
+		m := app.Model{Page: app.Instrument}
+		v := &m.Ticket
+		v.Stage, v.DepthPrice = app.LoadingOrder, limit
+		v.Draft = order.Draft{Side: order.Sell, Symbol: symbol}
+		v.SetSnapshot(row, order.Funds{}, now)
+		if v.Stage != app.EditOrder {
+			t.Fatal(v.Message)
+		}
+		v.Stage = app.CheckingOrder
+		v.Draft.Kind, v.Draft.Condition, v.Draft.StopPrice = order.StopLimit, order.LastUp, stop
+		v.SetSnapshot(row, order.Funds{}, now)
+		if v.Stage != app.ReviewOrder {
+			t.Fatal(v.Message)
+		}
+		frame := p.Draw(&m)
+		// Compare only the condition and limit rows, excluding the total.
+		return bytes.Clone(frame.Pix[215*frame.Stride : 275*frame.Stride])
+	}
+	const limit, stop = "999999999.999999999991", "999999999.999999999995"
+	base := render(limit, stop)
+	if bytes.Equal(base, render("999999999.999999999992", stop)) ||
+		bytes.Equal(base, render(limit, "999999999.999999999996")) {
+		t.Fatal("two different stop-limit prices have the same visible confirmation")
 	}
 }
 

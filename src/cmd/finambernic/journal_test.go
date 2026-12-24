@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Fooxboy/Finambernic/src/internal/adapter/finam"
 	"github.com/Fooxboy/Finambernic/src/internal/order"
 )
 
@@ -179,12 +180,59 @@ func TestJournalCorruptionIsNotAnEmptyBook(t *testing.T) {
 			if rows, err := j.pending("first"); !errors.Is(err, errJournal) || rows != nil {
 				t.Fatal("corrupt journal accepted")
 			}
+			other := s
+			other.ID = "different-order"
+			if err := j.record(other); !errors.Is(err, errJournal) {
+				t.Fatal("new write allowed with an unreadable journal")
+			}
 			if kind != "wrong filename" && !errors.Is(j.clear(s), errJournal) {
 				t.Fatal("corrupt entry removed")
 			}
 			if _, err := os.Stat(path); err != nil {
 				t.Fatal("evidence of an unknown result lost")
 			}
+		})
+	}
+}
+
+func TestJournalRenamedIntentBlocksTrade(t *testing.T) {
+	for _, tc := range []struct {
+		name, filename string
+		cancel         bool
+	}{
+		{"placement", "misplaced.json", false},
+		{"cancellation", "misplaced.bak", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src, j := sampleTrader(), testJournal(t)
+			src.placeErr, src.cancelErr = finam.ErrOrderUnknown, finam.ErrOrderUnknown
+			send := func() tradeResult {
+				if tc.cancel {
+					return cancelTrade(t.Context(), src, j, "first", src.current)
+				}
+				return submit(t.Context(), src, j, "first", reviewTicket(t, src))
+			}
+			first := send()
+			if !first.state.Uncertain || len(src.placed)+len(src.canceled) != 1 {
+				t.Fatal("missing initial write or uncertain result")
+			}
+			moved := filepath.Join(j.folder("first"), tc.filename)
+			if err := os.Rename(j.path(first.state), moved); err != nil {
+				t.Fatal(err)
+			}
+			retry := send()
+			if !retry.notSent || retry.message != errJournal.Error() || len(src.placed)+len(src.canceled) != 1 {
+				t.Fatal("damaged filename did not block a repeated write")
+			}
+			if _, err := os.Stat(moved); err != nil {
+				t.Fatal("renamed intent removed")
+			}
+			other := first.state
+			other.AccountID = "second"
+			if err := j.record(other); err != nil {
+				t.Fatal("another account blocked by damaged intent", err)
+			}
+			journalEntries(t, j, "second", 1)
 		})
 	}
 }

@@ -69,15 +69,15 @@ func TestMarketNewPositionPreflight(t *testing.T) {
 		t.Fatal(ticket.Message)
 	}
 	c := order.Command{Symbol: "S@X", AccountID: "first", ClientID: "request", Side: order.Buy, Kind: order.Limit, Units: 10, LimitPrice: ticket.Draft.LimitPrice}
-	if msg := preflight(t.Context(), src, ticket, c); msg != "" {
+	if _, msg := preflight(t.Context(), src, ticket, c); msg != "" {
 		t.Fatal(msg)
 	}
 	src.account.Cash = nil
-	if msg := preflight(t.Context(), src, ticket, c); msg == "" {
+	if _, msg := preflight(t.Context(), src, ticket, c); msg == "" {
 		t.Fatal("ignored insufficient funds")
 	}
 	c.Side, ticket.Draft.Side = order.Sell, order.Sell
-	if msg := preflight(t.Context(), src, ticket, c); msg == "" {
+	if _, msg := preflight(t.Context(), src, ticket, c); msg == "" {
 		t.Fatal("allowed selling without holdings")
 	}
 	if len(src.placed)+len(src.canceled) != 0 {

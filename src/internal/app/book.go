@@ -191,6 +191,9 @@ func (m *Model) AdvanceHold(now time.Time) Effect {
 	case ReviewResolve:
 		return ResolveTrade
 	default:
+		if m.ExpireReviewQuote(now) {
+			return None
+		}
 		return PlaceTrade
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -23,6 +24,8 @@ var (
 	// ErrOrderUnknown means a write may have reached the broker. Reconcile
 	// with GetOrder/GetOrders and executions before considering a new command.
 	ErrOrderUnknown = errors.New("результат торговой операции неизвестен")
+	// ErrOrderExpired is only returned before starting a broker write.
+	ErrOrderExpired = errors.New("срок проверки заявки истёк")
 	errInvalidOrder = errors.New("некорректный ответ о заявке")
 )
 
@@ -85,10 +88,12 @@ func (c *Client) PlaceOrder(ctx context.Context, cmd order.Command) (order.State
 	if !validID(cmd.AccountID) || !validID(cmd.ClientID) || !validID(cmd.Symbol) {
 		return order.State{}, errors.New("PlaceOrder: invalid account, client ID or symbol")
 	}
+	validity := order.DayValidity(cmd.Kind)
 	req := &orders.Order{
 		AccountId: cmd.AccountID, ClientOrderId: cmd.ClientID, Symbol: cmd.Symbol,
 		Quantity:    &decimal.Decimal{Value: strconv.FormatInt(cmd.Units, 10)},
-		TimeInForce: orders.TimeInForce_TIME_IN_FORCE_DAY,
+		TimeInForce: orders.TimeInForce(validity.TimeInForce),
+		ValidBefore: orders.ValidBefore(validity.ValidBefore),
 	}
 	switch cmd.Side {
 	case order.Buy:
@@ -112,7 +117,6 @@ func (c *Client) PlaceOrder(ctx context.Context, cmd order.Command) (order.State
 		req.LimitPrice = &decimal.Decimal{Value: string(cmd.LimitPrice)}
 	}
 	if cmd.Kind.HasStop() {
-		req.ValidBefore = orders.ValidBefore_VALID_BEFORE_END_OF_DAY
 		req.StopPrice = &decimal.Decimal{Value: string(cmd.StopPrice)}
 		switch cmd.Condition {
 		case order.LastUp:
@@ -124,9 +128,18 @@ func (c *Client) PlaceOrder(ctx context.Context, cmd order.Command) (order.State
 
 	ctx, cancel, err := c.authorize(ctx, cmd.AccountID, tradeRequest)
 	if err != nil {
+		// A timeout waiting for credentials cannot be a lost order reply.
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+			return order.State{}, ErrOrderExpired
+		}
 		return order.State{}, err
 	}
 	defer cancel()
+	// Authorization may have refreshed the session. Do not shorten the
+	// response timeout once the write has actually started.
+	if ctx.Err() != nil || cmd.Expired(time.Now()) {
+		return order.State{}, ErrOrderExpired
+	}
 	ctx = context.WithValue(ctx, tradeGrantKey{}, tradeGrant{orders.OrdersService_PlaceOrder_FullMethodName, req})
 	resp, err := c.orders.PlaceOrder(ctx, req)
 	if err != nil {
@@ -134,7 +147,7 @@ func (c *Client) PlaceOrder(ctx context.Context, cmd order.Command) (order.State
 	}
 	s, err := mapOrder(resp, cmd.AccountID, "")
 	if err != nil || s.Status == 0 || s.ClientID != cmd.ClientID || s.Symbol != cmd.Symbol ||
-		s.Side != cmd.Side || s.Kind != cmd.Kind || s.Condition != cmd.Condition ||
+		s.Side != cmd.Side || s.Kind != cmd.Kind || s.Condition != cmd.Condition || !validity.Compatible(s.Validity) ||
 		!equalAmount(s.Quantity, domain.Decimal(req.Quantity.Value)) ||
 		!equalAmount(s.StopPrice, cmd.StopPrice) || !equalAmount(s.LimitPrice, cmd.LimitPrice) {
 		return order.State{}, ErrOrderUnknown
@@ -228,6 +241,7 @@ func mapOrder(src *orders.OrderState, accountID, id string) (order.State, error)
 		}
 	case src.Order != nil:
 		p := src.Order
+		out.TimeInForce, out.ValidBefore = int32(p.TimeInForce), int32(p.ValidBefore)
 		out.AccountID, out.ClientID, out.Symbol, side = p.AccountId, p.ClientOrderId, p.Symbol, p.Side
 		out.Quantity = amount(p.Quantity, true)
 		if out.Quantity == "" {

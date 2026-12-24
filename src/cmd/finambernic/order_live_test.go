@@ -151,7 +151,7 @@ func TestLiveOrderPreview(t *testing.T) {
 				if err != nil {
 					t.Fatal("invalid order mapping")
 				}
-				msg := preflight(ctx, conn.broker, m.Ticket, c)
+				_, msg := preflight(ctx, conn.broker, m.Ticket, c)
 				if msg != "" {
 					t.Log("preflight warning:", msg)
 				} else {

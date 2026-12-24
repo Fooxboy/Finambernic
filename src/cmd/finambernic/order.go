@@ -23,10 +23,11 @@ type orderSource interface {
 }
 
 type orderSnapshot struct {
-	row     portfolio.Row
-	funds   order.Funds
-	message string
-	denied  bool
+	checkedAt time.Time
+	row       portfolio.Row
+	funds     order.Funds
+	message   string
+	denied    bool
 }
 
 func readOrderData(ctx context.Context, src orderSource, account, symbol string, allowNewPosition bool) orderSnapshot {
@@ -41,6 +42,7 @@ func readOrderData(ctx context.Context, src orderSource, account, symbol string,
 		}
 	}
 	// Limit concurrency to two reads and get a new quote close to the review.
+	started := time.Now()
 	var a domain.Account
 	var item portfolio.Instrument
 	var accountErr, assetErr, paramsErr, quoteErr error
@@ -58,8 +60,9 @@ func readOrderData(ctx context.Context, src orderSource, account, symbol string,
 		}
 	})
 	wg.Wait()
+	checkedAt := time.Now()
 	switch {
-	case ctx.Err() != nil:
+	case ctx.Err() != nil || expired(started, checkedAt):
 		return orderSnapshot{message: "Время ожидания истекло. Повторите проверку."}
 	case accountErr != nil || a.ID != account:
 		return orderSnapshot{message: "Не удалось обновить данные счёта."}
@@ -81,7 +84,7 @@ func readOrderData(ctx context.Context, src orderSource, account, symbol string,
 		}
 	}
 	row := portfolio.MarketRow(a, domain.Listing{Symbol: symbol}, item)
-	return orderSnapshot{row: row, funds: order.FundsFor(a, row)}
+	return orderSnapshot{checkedAt: checkedAt, row: row, funds: order.FundsFor(a, row)}
 }
 
 // Each load owns its mailbox. A late reply cannot reach another draft.
@@ -131,12 +134,18 @@ func (t *terminal) pollOrder(now time.Time) {
 	select {
 	case r := <-p.result:
 		t.stopOrder()
+		// A reply can arrive just after the frame sampled its clock.
+		if now.Before(r.checkedAt) {
+			now = time.Now()
+		}
 		if r.denied {
 			m.Ticket.Block(r.message)
 		} else if r.message != "" {
 			m.Ticket.LoadFailed(r.message)
+		} else if expired(r.checkedAt, now) {
+			m.Ticket.LoadFailed(reviewExpired)
 		} else {
-			m.Ticket.SetSnapshot(r.row, r.funds, now)
+			m.Ticket.SetSnapshot(r.row, r.funds, r.checkedAt)
 		}
 		t.dirty = true
 	default:

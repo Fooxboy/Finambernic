@@ -49,6 +49,11 @@ func (j journal) record(s order.State) error {
 	if os.MkdirAll(dir, 0700) != nil {
 		return errJournal
 	}
+	// O_EXCL protects concurrent claims for the same path. A renamed or
+	// unreadable intent elsewhere in this account could hide a prior write.
+	if _, err := j.pending(s.AccountID); err != nil {
+		return errJournal
+	}
 	s.AccountID = ""
 	s.Uncertain = true
 	data, err := json.Marshal(s)
@@ -115,13 +120,12 @@ func (j journal) pending(account string) ([]order.State, error) {
 	}
 	var out []order.State
 	for _, e := range entries {
+		// This directory contains only intents. Even a damaged extension
+		// must not make an unresolved operation disappear.
 		if !e.Type().IsRegular() || filepath.Ext(e.Name()) != ".json" {
-			continue
+			return nil, errJournal
 		}
 		s, err := j.read(account, filepath.Join(dir, e.Name()))
-		if errors.Is(err, os.ErrNotExist) {
-			continue
-		}
 		if err != nil {
 			return nil, errJournal
 		}

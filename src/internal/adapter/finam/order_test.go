@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	v1 "github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1"
@@ -161,11 +162,63 @@ func TestPlaceDayOrder(t *testing.T) {
 			got, err := c.PlaceOrder(ctx, cmd)
 			if err != nil || got.Kind != cmd.Kind || got.Side != cmd.Side || got.Condition != tc.cond ||
 				got.ID != "ord1" || got.ClientID != "client1" || got.Quantity != "20.00" || got.Status != order.StatusNew ||
-				!proto.Equal(<-server.placed, want) || server.calls.Load() != 1 {
+				got.Validity != order.DayValidity(cmd.Kind) || !proto.Equal(<-server.placed, want) || server.calls.Load() != 1 {
 				t.Fatal("unexpected day order request or reply", err)
 			}
 		})
 	}
+}
+
+func TestPlaceConflictingValidityIsUnknown(t *testing.T) {
+	for _, stop := range []bool{false, true} {
+		r, cmd := wireOrder(), orderCommand()
+		if stop {
+			cmd.Kind, cmd.Condition, cmd.StopPrice = order.StopLimit, order.LastUp, cmd.LimitPrice
+			r.Order.Type = orders.OrderType_ORDER_TYPE_STOP_LIMIT
+			r.Order.StopPrice, r.Order.StopCondition = r.Order.LimitPrice, orders.StopCondition_STOP_CONDITION_LAST_UP
+			r.Order.TimeInForce = orders.TimeInForce_TIME_IN_FORCE_DAY
+			r.Order.ValidBefore = orders.ValidBefore_VALID_BEFORE_GOOD_TILL_CANCEL
+		} else {
+			r.Order.TimeInForce = orders.TimeInForce_TIME_IN_FORCE_GOOD_TILL_CANCEL
+		}
+		server := &orderTestServer{reply: r}
+		c := orderClient(t, server, false)
+		if _, err := c.PlaceOrder(t.Context(), cmd); !errors.Is(err, ErrOrderUnknown) || server.calls.Load() != 1 {
+			t.Fatalf("stop=%t accepted different validity: %v", stop, err)
+		}
+	}
+}
+
+func TestPlaceQuoteExpiresDuringAuthorization(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		// Hold the credential gate like an in-flight token refresh. No RPC
+		// client is installed, so a write would fail the test immediately.
+		c := &Client{secret: "test", gate: make(chan struct{}, 1)}
+		c.access.session.AccountIDs = []string{"account1"}
+		c.access.session.ExpiresAt = time.Now().Add(time.Hour)
+		cmd := orderCommand()
+		cmd.SendBy = time.Now().Add(time.Second)
+		c.gate <- struct{}{}
+		go func() {
+			time.Sleep(2 * time.Second)
+			<-c.gate
+		}()
+		if _, err := c.PlaceOrder(t.Context(), cmd); !errors.Is(err, ErrOrderExpired) || errors.Is(err, ErrOrderUnknown) {
+			t.Fatalf("expired before broker write: %v", err)
+		}
+	})
+}
+
+func TestPlaceAuthorizationTimeoutIsBeforeWrite(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := &Client{gate: make(chan struct{}, 1)}
+		c.gate <- struct{}{}
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		if _, err := c.PlaceOrder(ctx, orderCommand()); !errors.Is(err, ErrOrderExpired) {
+			t.Fatalf("authorization timeout must leave no ambiguous write: %v", err)
+		}
+	})
 }
 
 func TestCancelPreservesBrokerStatusAndExecution(t *testing.T) {

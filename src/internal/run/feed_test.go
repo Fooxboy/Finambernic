@@ -6,6 +6,7 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -317,23 +318,39 @@ func TestFeedSubscriptionInterruptionAndRecovery(t *testing.T) {
 type outageSource struct {
 	*testSource
 	quoteErr, streamErr error
-	accountCalls        int
-	reads               []string
-	attempts            []time.Time
 	block               chan context.Context
+	mu                  sync.Mutex
+	calls               outageCalls
+}
+
+type outageCalls struct {
+	accounts int
+	reads    []string
+	attempts []time.Time
+}
+
+func (s *outageSource) snapshot() outageCalls {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return outageCalls{accounts: s.calls.accounts, reads: slices.Clone(s.calls.reads), attempts: slices.Clone(s.calls.attempts)}
 }
 
 func (s *outageSource) GetAccount(ctx context.Context, id string) (domain.Account, error) {
-	s.accountCalls++
+	s.mu.Lock()
+	s.calls.accounts++
+	repeated := s.calls.accounts > 1
+	s.mu.Unlock()
 	a, err := s.testSource.GetAccount(ctx, id)
-	if s.accountCalls > 1 {
+	if repeated {
 		a.Equity = new(domain.Decimal("17.00"))
 	}
 	return a, err
 }
 
 func (s *outageSource) SubscribeQuote(ctx context.Context, symbols []string, emit func(domain.Quote) error) error {
-	s.attempts = append(s.attempts, time.Now())
+	s.mu.Lock()
+	s.calls.attempts = append(s.calls.attempts, time.Now())
+	s.mu.Unlock()
 	if s.streamErr != nil {
 		return s.streamErr
 	}
@@ -341,7 +358,9 @@ func (s *outageSource) SubscribeQuote(ctx context.Context, symbols []string, emi
 }
 
 func (s *outageSource) LastQuote(ctx context.Context, symbol string) (domain.Quote, error) {
-	s.reads = append(s.reads, symbol)
+	s.mu.Lock()
+	s.calls.reads = append(s.calls.reads, symbol)
+	s.mu.Unlock()
 	if s.quoteErr != nil {
 		return domain.Quote{}, s.quoteErr
 	}
@@ -369,7 +388,7 @@ func TestPollingStopsOnlyAfterFreshSubscriptionData(t *testing.T) {
 		}
 		time.Sleep(3 * time.Second)
 		poll(f, &m)
-		if s.accountCalls != 1 || len(s.reads) != 0 {
+		if calls := s.snapshot(); calls.accounts != 1 || len(calls.reads) != 0 {
 			t.Fatal("polled during rapid reconnect window")
 		}
 		time.Sleep(time.Second)
@@ -377,7 +396,7 @@ func TestPollingStopsOnlyAfterFreshSubscriptionData(t *testing.T) {
 		if m.AccountOffline || m.QuotesOffline || !m.AccountPolling || !m.QuotesPolling || m.AccountStreaming || m.QuotesStreaming {
 			t.Fatal("missing polling indicator")
 		}
-		if m.Portfolio.Equity == nil || *m.Portfolio.Equity != "17.00" || !slices.Equal(s.reads, []string{"a", "b", "c", "d"}) {
+		if m.Portfolio.Equity == nil || *m.Portfolio.Equity != "17.00" || !slices.Equal(s.snapshot().reads, []string{"a", "b", "c", "d"}) {
 			t.Fatal("wrong fallback snapshot or viewport")
 		}
 		if m.Portfolio.Rows[0].Quote.Last == nil || m.Portfolio.Rows[4].Quote.Last != nil {
@@ -387,7 +406,7 @@ func TestPollingStopsOnlyAfterFreshSubscriptionData(t *testing.T) {
 		time.Sleep(15 * time.Second)
 		poll(f, &m)
 		account, quotes := receive(t, s.accounts), receive(t, s.quotes)
-		if s.accountCalls != 3 || len(s.reads) != 8 || !m.AccountPolling || !m.QuotesPolling {
+		if calls := s.snapshot(); calls.accounts != 3 || len(calls.reads) != 8 || !m.AccountPolling || !m.QuotesPolling {
 			t.Fatal("stopped polling before fresh data arrived")
 		}
 		account.in <- s.account
@@ -395,6 +414,7 @@ func TestPollingStopsOnlyAfterFreshSubscriptionData(t *testing.T) {
 		if !m.AccountStreaming || m.QuotesStreaming || m.AccountPolling || m.AccountRetrying || m.QuotesRetrying || m.AccountReason != "" || !m.QuotesPolling || m.QuotesReason == "" {
 			t.Fatal("account recovery changed unrelated quote state")
 		}
+		lastB := m.Portfolio.Rows[1].Quote.Timestamp
 		quotes.in <- domain.Quote{Symbol: "a", Timestamp: time.Now().Add(-time.Hour), Last: new(domain.Decimal("9"))}
 		poll(f, &m)
 		if m.QuotesPolling || !m.QuotesStreaming || *m.Portfolio.Rows[0].Quote.Last != "12" {
@@ -404,11 +424,35 @@ func TestPollingStopsOnlyAfterFreshSubscriptionData(t *testing.T) {
 		poll(f, &m)
 		time.Sleep(45 * time.Second)
 		poll(f, &m)
-		if !m.QuotesStreaming || m.QuotesPolling || m.QuotesReason != "" || s.accountCalls != 3 || len(s.reads) != 8 {
+		if calls := s.snapshot(); !m.QuotesStreaming || m.QuotesPolling || m.QuotesReason != "" || calls.accounts != 3 || len(calls.reads) != 8 {
 			t.Fatal("polling persisted after valid updates")
 		}
 		if *m.Portfolio.Rows[0].Quote.Last != "20" || m.Portfolio.Rows[1].Quote.Last != nil {
 			t.Fatal("old polling values marked as live")
+		}
+
+		// The first message for a different symbol can also trail its poll.
+		quotes.in <- domain.Quote{Symbol: "b", Timestamp: lastB.Add(-time.Minute), Last: new(domain.Decimal("9"))}
+		poll(f, &m)
+		if m.Portfolio.Rows[1].Quote.Last != nil {
+			t.Fatal("recovery regressed to a stale quote for the second symbol")
+		}
+		for _, at := range []time.Time{lastB, time.Now()} {
+			quotes.in <- domain.Quote{Symbol: "b", Timestamp: at, Last: new(domain.Decimal("21"))}
+			poll(f, &m)
+			if q := m.Portfolio.Rows[1].Quote; q.Last == nil || *q.Last != "21" || !q.Timestamp.Equal(at) {
+				t.Fatal("dropped a valid quote for the second symbol")
+			}
+		}
+
+		// A new viewport starts a new subscription, even for overlapping symbols.
+		m.Handle(app.Right)
+		poll(f, &m)
+		settle(f, &m)
+		receive(t, s.quotes).in <- domain.Quote{Symbol: "b", Timestamp: lastB, Last: new(domain.Decimal("22"))}
+		poll(f, &m)
+		if q := m.Portfolio.Rows[1].Quote; q.Last == nil || *q.Last != "22" {
+			t.Fatal("new subscription inherited the old timestamp")
 		}
 	})
 }
@@ -423,12 +467,13 @@ func TestSlowRetryBackoff(t *testing.T) {
 		settle(f, &m)
 		time.Sleep(105 * time.Second)
 		poll(f, &m)
-		if len(s.attempts) != 4 || len(s.reads) != 7 || s.accountCalls != 1 || !m.QuotesPolling || m.QuotesReason != "сеть" {
+		calls := s.snapshot()
+		if len(calls.attempts) != 4 || len(calls.reads) != 7 || calls.accounts != 1 || !m.QuotesPolling || m.QuotesReason != "сеть" {
 			t.Fatal("unbounded retries or unexpected polling rate")
 		}
-		for i := 1; i < len(s.attempts); i++ {
+		for i := 1; i < len(calls.attempts); i++ {
 			delay := 15 * time.Second << (i - 1)
-			d := s.attempts[i].Sub(s.attempts[i-1])
+			d := calls.attempts[i].Sub(calls.attempts[i-1])
 			if d < delay*3/4 || d > delay {
 				t.Errorf("retry %d: unexpected delay %s", i, d)
 			}
@@ -436,7 +481,7 @@ func TestSlowRetryBackoff(t *testing.T) {
 		f.Close()
 		time.Sleep(5 * time.Minute)
 		poll(f, &m)
-		if len(s.attempts) != 4 || len(s.reads) != 7 {
+		if calls := s.snapshot(); len(calls.attempts) != 4 || len(calls.reads) != 7 {
 			t.Fatal("worker retained after close")
 		}
 	})
@@ -459,7 +504,7 @@ func TestPollingStopsWhenLeavingViewport(t *testing.T) {
 		m.Handle(app.Right)
 		poll(f, &m)
 		synctest.Wait()
-		if active.Err() != context.Canceled || len(s.reads) != 1 || m.QuotesOffline || m.QuotesPolling || m.QuotesReason != "" {
+		if active.Err() != context.Canceled || len(s.snapshot().reads) != 1 || m.QuotesOffline || m.QuotesPolling || m.QuotesReason != "" {
 			t.Fatal("old polling worker or status survived viewport change")
 		}
 	})
@@ -492,7 +537,7 @@ func TestFatalStreamErrorsAreNotRetried(t *testing.T) {
 			settle(f, &m)
 			time.Sleep(3 * time.Minute)
 			poll(f, &m)
-			if len(s.attempts) != 1 || len(s.reads) != expectedReads || m.QuotesReason != tt.reason || !m.QuotesOffline || m.QuotesPolling || m.QuotesRetrying {
+			if calls := s.snapshot(); len(calls.attempts) != 1 || len(calls.reads) != expectedReads || m.QuotesReason != tt.reason || !m.QuotesOffline || m.QuotesPolling || m.QuotesRetrying {
 				t.Fatalf("unexpected retries or stale data for %s", tt.code)
 			}
 		})

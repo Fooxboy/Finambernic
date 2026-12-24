@@ -55,6 +55,7 @@ type Feed struct {
 	slots            chan struct{}
 	account          domain.Account
 	items            map[string]portfolio.Instrument
+	quoteAt          map[string]time.Time
 	requested        map[string]time.Time
 	pendingJobs      int
 	historyAt        map[app.Series]time.Time
@@ -70,7 +71,8 @@ type Feed struct {
 func Start(parent context.Context, src Source, id string, watch Watch) *Feed {
 	ctx, cancel := context.WithCancel(parent)
 	f := &Feed{ctx: ctx, stop: cancel, id: id, src: src, watch: watch, events: make(chan update, 64), slots: make(chan struct{}, 2),
-		items: make(map[string]portfolio.Instrument), requested: make(map[string]time.Time), historyAt: make(map[app.Series]time.Time)}
+		items: make(map[string]portfolio.Instrument), quoteAt: make(map[string]time.Time),
+		requested: make(map[string]time.Time), historyAt: make(map[app.Series]time.Time)}
 	go f.listenAccount()
 	return f
 }
@@ -394,11 +396,12 @@ func (f *Feed) reconcile(m *app.Model, now time.Time) {
 			f.stopQuotes = nil
 		}
 		f.epoch++
+		clear(f.quoteAt)
 		f.visible = nil
 		f.trimMarket(want)
 		m.QuotesOffline, m.QuotesRetrying, m.QuotesPolling, m.QuotesReason = false, false, false, ""
 		m.QuotesStreaming = false
-		f.clearQuotes(m)
+		f.clearQuotes(m, "")
 	}
 	if browsing && (changed || !f.browsing) {
 		f.marketRows(m)
@@ -465,12 +468,24 @@ func (f *Feed) marketRows(m *app.Model) {
 	}
 }
 
-// On disconnect, fall back to CurrentPrice from the account snapshot.
-// Never restore a previous subscription's last trade when scrolling back.
-func (f *Feed) clearQuotes(m *app.Model) {
+// A disconnect hides prices but must not erase the last timestamp per symbol.
+// Only switching the subscription resets that boundary. Deltas can share a timestamp.
+func (f *Feed) applyQuote(q domain.Quote) bool {
+	if q.Timestamp.Before(f.quoteAt[q.Symbol]) {
+		return false
+	}
+	f.quoteAt[q.Symbol] = q.Timestamp
+	i := f.items[q.Symbol]
+	i.Quote = q
+	f.items[q.Symbol] = i
+	return true
+}
+
+// Keep only the first symbol to recover, until others receive live data.
+func (f *Feed) clearQuotes(m *app.Model, keep string) {
 	changed := false
 	for s, i := range f.items {
-		if i.Quote.Symbol != "" {
+		if s != keep && i.Quote.Symbol != "" {
 			i.Quote = domain.Quote{}
 			f.items[s] = i
 			changed = true
@@ -519,36 +534,23 @@ func (f *Feed) Poll(m *app.Model, now time.Time) bool {
 			m.QuotesOffline, m.QuotesRetrying = true, u.retrying
 			m.QuotesPolling, m.QuotesReason = false, u.reason
 			m.QuotesStreaming = false
-			f.clearQuotes(m)
+			f.clearQuotes(m, "")
 		case u.polledQuotes != nil:
 			for _, q := range u.polledQuotes {
-				i := f.items[q.Symbol]
-				if q.Timestamp.IsZero() || !q.Timestamp.Before(i.Quote.Timestamp) {
-					i.Quote = q
-					f.items[q.Symbol] = i
-				}
+				f.applyQuote(q)
 			}
 			m.QuotesOffline, m.QuotesRetrying = false, false
 			m.QuotesPolling, m.QuotesReason = true, u.reason
 			m.QuotesStreaming = false
 			rebuild = true
 		case u.quote != nil:
-			q := u.quote
-			i := f.items[q.Symbol]
-			if !q.Timestamp.IsZero() && q.Timestamp.Before(i.Quote.Timestamp) {
-				if !m.QuotesPolling {
-					continue
-				}
-				// The first subscription snapshot may trail the last poll.
-				// Polling has stopped, but keep the newer price.
-				q = &i.Quote
-			}
 			if m.QuotesPolling {
-				// Only the symbol just received has a live update yet.
-				f.clearQuotes(m)
+				// Polling has stopped even if this first update trails its poll.
+				f.clearQuotes(m, u.quote.Symbol)
 			}
-			i.Quote = *q
-			f.items[q.Symbol] = i
+			if !f.applyQuote(*u.quote) && !m.QuotesPolling {
+				continue
+			}
 			m.QuotesOffline, m.QuotesRetrying = false, false
 			m.QuotesPolling, m.QuotesReason = false, ""
 			m.QuotesStreaming = true

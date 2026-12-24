@@ -68,7 +68,9 @@ func commandFor(s app.Ticket, account string) (order.Command, error) {
 }
 
 func intent(c order.Command, now time.Time) order.State {
-	return order.State{AccountID: c.AccountID, ClientID: c.ClientID, At: now, Symbol: c.Symbol, Kind: c.Kind, Side: c.Side, Quantity: domain.Decimal(strconv.FormatInt(c.Units, 10)), LimitPrice: c.LimitPrice, StopPrice: c.StopPrice, Condition: c.Condition}
+	return order.State{AccountID: c.AccountID, ClientID: c.ClientID, At: now, Symbol: c.Symbol, Kind: c.Kind, Side: c.Side,
+		Quantity: domain.Decimal(strconv.FormatInt(c.Units, 10)), LimitPrice: c.LimitPrice, StopPrice: c.StopPrice,
+		Condition: c.Condition, Validity: order.DayValidity(c.Kind)}
 }
 
 func sameValue(a, b domain.Decimal) bool {
@@ -81,7 +83,15 @@ func sameValue(a, b domain.Decimal) bool {
 
 func sameOrder(a, b order.State) bool {
 	return a.AccountID == b.AccountID && a.Symbol == b.Symbol && a.Kind == b.Kind && a.Side == b.Side && a.Condition == b.Condition &&
-		sameValue(a.Quantity, b.Quantity) && sameValue(a.LimitPrice, b.LimitPrice) && sameValue(a.StopPrice, b.StopPrice)
+		a.Validity.Compatible(b.Validity) && sameValue(a.Quantity, b.Quantity) && sameValue(a.LimitPrice, b.LimitPrice) && sameValue(a.StopPrice, b.StopPrice)
+}
+
+func checkSaleOrders(ctx context.Context, src orderReader, c order.Command, row portfolio.Row) string {
+	rows, err := src.GetOrders(ctx, c.AccountID)
+	if err != nil {
+		return "Не удалось проверить активные заявки."
+	}
+	return saleCheck(c, row, rows)
 }
 
 func saleCheck(c order.Command, row portfolio.Row, states []order.State) string {
@@ -117,30 +127,13 @@ func saleCheck(c order.Command, row portfolio.Row, states []order.State) string 
 	return ""
 }
 
-func checkQuote(c order.Command, q domain.Quote, now time.Time) string {
-	if c.Kind == order.Limit {
-		return ""
+func checkStop(c order.Command, q domain.Quote) string {
+	last, trigger := portfolio.Rational(q.Last), portfolio.Rational(&c.StopPrice)
+	if last == nil || last.Sign() <= 0 || trigger == nil {
+		return "Нет цены последней сделки для проверки стопа."
 	}
-	stamp := q.Timestamp
-	if c.Kind == order.Market {
-		if c.Side == order.Buy && !q.AskTime.IsZero() {
-			stamp = q.AskTime
-		}
-		if c.Side == order.Sell && !q.BidTime.IsZero() {
-			stamp = q.BidTime
-		}
-	}
-	if stamp.IsZero() || now.Sub(stamp) > time.Minute || stamp.After(now.Add(5*time.Second)) {
-		return "Нет свежей котировки. Повторите проверку позже."
-	}
-	if c.Kind.HasStop() {
-		last, trigger := portfolio.Rational(q.Last), portfolio.Rational(&c.StopPrice)
-		if last == nil || last.Sign() <= 0 || trigger == nil {
-			return "Нет цены последней сделки для проверки стопа."
-		}
-		if c.Condition == order.LastUp && last.Cmp(trigger) >= 0 || c.Condition == order.LastDown && last.Cmp(trigger) <= 0 {
-			return "Условие уже выполнено. Измените цену или направление стопа."
-		}
+	if c.Condition == order.LastUp && last.Cmp(trigger) >= 0 || c.Condition == order.LastDown && last.Cmp(trigger) <= 0 {
+		return "Условие уже выполнено. Измените цену или направление стопа."
 	}
 	return ""
 }
@@ -159,73 +152,98 @@ func checkPurchase(t app.Ticket, row portfolio.Row, e order.Estimate, funds orde
 	return ""
 }
 
-// preflight is read-only. Revalidate the exact frozen intent; a changed
-// position, tick or lot must never silently rewrite the command.
-func preflight(ctx context.Context, src tradeReader, t app.Ticket, c order.Command) string {
+const (
+	reviewLifetime  = 30 * time.Second
+	positionChanged = "Позиция изменилась или недоступна. Проверьте продажу заново."
+	reviewExpired   = "Проверка устарела. Проверьте заявку ещё раз."
+)
+
+// preflight is read-only. Return the last safe start time for this write.
+// A changed position, tick or lot must never silently rewrite the command.
+func preflight(ctx context.Context, src tradeReader, t app.Ticket, c order.Command) (time.Time, string) {
 	if c.Validate() != nil || t.Row.Params.AccountID != c.AccountID || c.Side != t.Draft.Side || c.Symbol != t.Draft.Symbol {
-		return "Некорректная заявка."
+		return time.Time{}, "Некорректная заявка."
 	}
 	snap := readOrderData(ctx, src, c.AccountID, c.Symbol, t.FromMarket && c.Side == order.Buy)
 	if snap.message != "" {
-		return snap.message
+		return time.Time{}, snap.message
 	}
 	row := snap.row
 	// Use the latest account-specific permission for the command, even
 	// when buying a new position with cash from the market browser.
 	if err := order.CheckAccess(row, c.Side); err != nil {
-		return err.Error()
+		return time.Time{}, err.Error()
 	}
 	if row.Params.TradeLotSize != t.Row.Params.TradeLotSize || row.Asset.QuoteCurrency != t.Row.Asset.QuoteCurrency || row.Asset.ID != t.Row.Asset.ID {
-		return "Условия торговли изменились. Проверьте заявку заново."
+		return time.Time{}, "Условия торговли изменились. Проверьте заявку заново."
 	}
 	e, err := t.Draft.Estimate(row)
 	if err != nil {
-		return err.Error()
+		return time.Time{}, err.Error()
 	}
 	if e.Units != c.Units {
-		return "Изменился объём заявки."
+		return time.Time{}, "Изменился объём заявки."
 	}
 	if c.Side == order.Buy {
 		if msg := checkPurchase(t, row, e, snap.funds); msg != "" {
-			return msg
+			return time.Time{}, msg
 		}
 	} else {
-		rows, err := src.GetOrders(ctx, c.AccountID)
-		if err != nil {
-			return "Не удалось проверить активные заявки."
+		current, reviewed := row.Position.Quantity, t.Row.Position.Quantity
+		if current == nil || reviewed == nil || !sameValue(*current, *reviewed) {
+			return time.Time{}, positionChanged
 		}
-		if msg := saleCheck(c, row, rows); msg != "" {
-			return msg
+		if msg := checkSaleOrders(ctx, src, c, row); msg != "" {
+			return time.Time{}, msg
 		}
 	}
+	// Anchor the broker's quote age before the clock request, so network
+	// latency can only shorten the remaining lifetime.
+	checked := time.Now()
 	now, err := src.Clock(ctx)
 	if err != nil {
-		return "Не удалось сверить время с Финамом."
+		return time.Time{}, "Не удалось сверить время с Финамом."
 	}
-	if msg := checkQuote(c, row.Quote, now); msg != "" {
-		return msg
+	sendBy := t.CheckedAt.Add(reviewLifetime)
+	if c.Kind != order.Limit {
+		left, fresh := order.QuoteLifetime(row.Quote, c.Kind, c.Side, now)
+		if !fresh {
+			return time.Time{}, "Нет свежей котировки. Повторите проверку позже."
+		}
+		if until := checked.Add(left); until.Before(sendBy) {
+			sendBy = until
+		}
+	}
+	if c.Kind.HasStop() {
+		if msg := checkStop(c, row.Quote); msg != "" {
+			return time.Time{}, msg
+		}
 	}
 	ok, err := src.Scheduled(ctx, c.Symbol, now)
 	if err != nil {
-		return "Не удалось проверить расписание торгов."
+		return time.Time{}, "Не удалось проверить расписание торгов."
 	}
 	if !ok {
-		return "Сейчас нет торговой сессии по этой бумаге."
+		return time.Time{}, "Сейчас нет торговой сессии по этой бумаге."
 	}
 	// Other orders can consume cash or collateral during the preceding reads.
 	if c.Side == order.Buy {
 		a, err := src.GetAccount(ctx, c.AccountID)
 		if err != nil || a.ID != c.AccountID {
-			return "Не удалось повторно проверить доступные средства."
+			return time.Time{}, "Не удалось повторно проверить доступные средства."
 		}
-		return checkPurchase(t, row, e, order.FundsFor(a, row))
+		return sendBy, checkPurchase(t, row, e, order.FundsFor(a, row))
+	}
+	// A new stop can reserve units without changing the reported position.
+	if msg := checkSaleOrders(ctx, src, c, row); msg != "" {
+		return time.Time{}, msg
 	}
 	// GetAccount can include theoretical positions. A buy might have been
 	// cancelled or an earlier sell filled while we checked active orders.
-	if c.Side == order.Sell && !unchangedPosition(ctx, src, c, row.Position.Quantity) {
-		return "Позиция изменилась или недоступна. Проверьте продажу заново."
+	if !unchangedPosition(ctx, src, c, t.Row.Position.Quantity) {
+		return time.Time{}, positionChanged
 	}
-	return ""
+	return sendBy, ""
 }
 
 func unchangedPosition(ctx context.Context, src accountReader, c order.Command, expected *domain.Decimal) bool {
@@ -246,30 +264,31 @@ func unchangedPosition(ctx context.Context, src accountReader, c order.Command, 
 func expired(start, now time.Time) bool {
 	elapsed := now.Sub(start)
 	wall := now.Round(0).Sub(start.Round(0))
-	return start.IsZero() || elapsed < 0 || elapsed > 30*time.Second || wall < 0 || wall > 30*time.Second || wall-elapsed > time.Second || elapsed-wall > time.Second
+	return start.IsZero() || elapsed < 0 || elapsed > reviewLifetime || wall < 0 || wall > reviewLifetime || wall-elapsed > time.Second || elapsed-wall > time.Second
 }
 
 func submit(ctx context.Context, src trader, j journal, account string, t app.Ticket) tradeResult {
 	if expired(t.CheckedAt, time.Now()) {
-		return rejected("Проверка устарела. Проверьте заявку ещё раз.")
+		return rejected(reviewExpired)
 	}
 	c, err := commandFor(t, account)
 	if err != nil {
 		return rejected(err.Error())
 	}
-	if msg := preflight(ctx, src, t, c); msg != "" {
+	sendBy, msg := preflight(ctx, src, t, c)
+	if msg != "" {
 		return rejected(msg)
 	}
-	if ctx.Err() != nil || expired(t.CheckedAt, time.Now()) {
-		return rejected("Проверка устарела. Проверьте заявку ещё раз.")
+	c.SendBy = sendBy
+	if now := time.Now(); ctx.Err() != nil || expired(t.CheckedAt, now) || c.Expired(now) {
+		return rejected(reviewExpired)
 	}
 	s := intent(c, time.Now().UTC())
 	if err := j.record(s); err != nil {
 		return rejected(err.Error())
 	}
-	if ctx.Err() != nil || expired(t.CheckedAt, time.Now()) {
-		j.clear(s)
-		return rejected("Отправка прервана. Проверьте заявку заново.")
+	if now := time.Now(); ctx.Err() != nil || expired(t.CheckedAt, now) || c.Expired(now) {
+		return finishTrade(j, s, order.State{}, finam.ErrOrderExpired)
 	}
 	r, err := src.PlaceOrder(ctx, c)
 	if err == nil && (!sameOrder(s, r) || r.ClientID != s.ClientID || r.Status == 0) {
@@ -327,6 +346,9 @@ func finishTrade(j journal, original, reply order.State, err error) tradeResult 
 }
 
 func tradeFailure(err error) string {
+	if errors.Is(err, finam.ErrOrderExpired) {
+		return reviewExpired
+	}
 	if errors.Is(err, finam.ErrTradingDenied) {
 		return "Ключ разрешает только просмотр. Нужен доступ к торговле."
 	}

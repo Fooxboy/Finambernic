@@ -212,7 +212,7 @@ func (m *Model) Handle(k Key) Effect {
 func (m *Model) HandleAt(k Key, now time.Time) Effect {
 	if k == CancelHold || k == ReleaseAccept {
 		m.Hold = Hold{Armed: k == ReleaseAccept && m.Hold.Armed}
-		if k == CancelHold && m.reviewing() {
+		if k == CancelHold && (m.reviewing() || m.Ticket.Stage == CheckingOrder) {
 			m.Help = false
 			if m.Book.Mode != 0 {
 				m.Book.Mode = OrderDetail

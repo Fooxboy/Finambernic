@@ -12,6 +12,11 @@ import (
 // Only exact, unique matches are definitive. A missing row is not evidence
 // that the broker rejected a command, even when the session has ended.
 func matchIntent(want order.State, rows []order.State) int {
+	// Older journals omitted validity. This terminal has only placed day
+	// orders, but a cancellation may refer to an order from another client.
+	if want.ID == "" && want.Uncertain && want.Validity == (order.Validity{}) {
+		want.Validity = order.DayValidity(want.Kind)
+	}
 	index := -1
 	for i, s := range rows {
 		if want.ID != "" && s.ID != want.ID || want.ID == "" && (want.ClientID == "" || want.ClientID != s.ClientID) {
@@ -251,10 +256,12 @@ func (t *terminal) applyBook(r bookReply, now time.Time) {
 			}
 			return
 		}
-		m.Ticket = app.Ticket{}
-		m.Page, m.Enlarged, m.Info = app.Holdings, false, false
-		m.Market.Card = domain.Listing{}
-		m.Depth = app.Depth{}
+		if b.Mode == app.Placing {
+			m.Ticket = app.Ticket{}
+			m.Page, m.Enlarged, m.Info = app.Holdings, false, false
+			m.Market.Card = domain.Listing{}
+			m.Depth = app.Depth{}
+		}
 		b.Show(r.state)
 		b.Updated = now
 		if r.message != "" {
@@ -280,6 +287,9 @@ func (t *terminal) pollBook(now time.Time) {
 		}
 	} else if !t.nextBook.IsZero() && !now.Before(t.nextBook) && (b.Mode == app.OrderList || b.Mode == app.OrderDetail && (b.Unknown || !b.Current.Status.Final())) {
 		t.fetchBook()
+	}
+	if m.ExpireReviewQuote(now) {
+		t.dirty = true
 	}
 	before := m.Hold.Progress
 	if action := m.AdvanceHold(now); action != app.None {

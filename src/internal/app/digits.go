@@ -10,7 +10,7 @@ import (
 
 const (
 	wholeDigits    = 9
-	fractionDigits = 9
+	fractionDigits = 12
 )
 
 // Digits is a fixed-point editor. The cursor addresses digits only, so the

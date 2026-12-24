@@ -20,6 +20,135 @@ func ticketModel() Model {
 	return Model{Page: Instrument, Period: 1, Portfolio: portfolio.Portfolio{Rows: []portfolio.Row{row}}}
 }
 
+func TestReviewChecksQuoteAgeForEachOrderType(t *testing.T) {
+	now := time.Unix(500, 0)
+	for _, tc := range []struct {
+		name string
+		side order.Side
+		kind order.Kind
+	}{
+		{"ask", order.Buy, order.Market},
+		{"bid", order.Sell, order.Market},
+		{"stop", order.Buy, order.Stop},
+		{"stop-limit", order.Buy, order.StopLimit},
+		{"limit", order.Buy, order.Limit},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := ticketModel()
+			row := m.Current()
+			funds := order.Funds{Cash: new(domain.Decimal("1000"))}
+			v := &m.Ticket
+			*v = Ticket{Stage: LoadingOrder, Draft: order.Draft{Symbol: m.Selected(), Side: tc.side}}
+			v.SetSnapshot(row, funds, now)
+			for kind := order.Limit; kind < tc.kind; kind++ {
+				v.handle(Next)
+			}
+			draft := v.Draft
+			q := &row.Quote
+			q.Timestamp, q.AskTime, q.BidTime = now, now, now
+			stamp := &q.Timestamp
+			if tc.kind == order.Market {
+				stamp = &q.AskTime
+				if tc.side == order.Sell {
+					stamp = &q.BidTime
+				}
+			}
+			check := func(at time.Time) {
+				t.Helper()
+				*stamp = at
+				press(t, &m, Toggle, FetchOrder, Instrument)
+				v.SetSnapshot(row, funds, now)
+			}
+			check(now.Add(-time.Minute - time.Second))
+			if tc.kind == order.Limit {
+				if v.Stage != ReviewOrder || m.ExpireReviewQuote(now.Add(time.Hour)) {
+					t.Fatal("plain limit depends on quote age")
+				}
+				return
+			}
+			if v.Stage != EditOrder || v.Message == "" || v.Draft != draft {
+				t.Fatal("stale quote did not return to the same draft with an explanation")
+			}
+			check(now.Add(-time.Minute + 500*time.Millisecond))
+			if v.Stage != ReviewOrder || m.ExpireReviewQuote(now.Add(-time.Millisecond)) {
+				t.Fatalf("fresh quote rejected: %s", v.Message)
+			}
+			m.HandleAt(Right, now)
+			m.HandleAt(Accept, now)
+			half := now.Add(500 * time.Millisecond)
+			if m.AdvanceHold(half) != None || m.Hold.Progress != 50 || m.ExpireReviewQuote(half) {
+				t.Fatal("review should be valid through the one-minute boundary")
+			}
+			if tc.kind == order.Market && !m.ExpireReviewQuote(half.Add(time.Millisecond)) {
+				t.Fatal("idle review did not expire")
+			}
+			if m.AdvanceHold(now.Add(time.Second)) != None || v.Stage != EditOrder ||
+				v.Message == "" || m.Hold != (Hold{}) || v.Draft != draft {
+				t.Fatal("expired review left an armed hold or lost the draft")
+			}
+		})
+	}
+}
+
+func TestDraftHonorsQuoteRemovalWithoutNewTrade(t *testing.T) {
+	m := ticketModel()
+	row := m.Current()
+	now := row.Quote.Timestamp
+	funds := order.Funds{Cash: new(domain.Decimal("1000"))}
+	v := &m.Ticket
+	press(t, &m, Toggle, FetchOrder, Instrument)
+	v.SetSnapshot(row, funds, now)
+	press(t, &m, Next, None, Instrument)
+	update := func(at time.Time, ask domain.Decimal) {
+		row.Quote.Timestamp, row.Quote.Ask = at, &ask
+		m.SetPortfolio(portfolio.Portfolio{Rows: []portfolio.Row{row}})
+	}
+	checkRemoved := func() {
+		t.Helper()
+		if _, err := v.Preview(); err == nil {
+			t.Fatal("removed ask still used in draft")
+		}
+		if _, ok := v.MaxLots(); ok || v.Borrowed() != nil {
+			t.Fatal("removed ask still used in buying power")
+		}
+	}
+	update(now, "0")
+	checkRemoved()
+	update(now.Add(-time.Second), "41")
+	checkRemoved()
+	update(now, "43")
+	press(t, &m, Toggle, FetchOrder, Instrument)
+	v.SetSnapshot(row, funds, now)
+	update(now, "0")
+	if e, err := v.Preview(); v.Stage != ReviewOrder || err != nil || e.Price != "43" {
+		t.Fatal("a live update changed the confirmed amounts")
+	}
+	press(t, &m, Back, None, Instrument)
+	checkRemoved()
+}
+
+func TestReviewRejectsPricesTooWideForConfirmation(t *testing.T) {
+	m := ticketModel()
+	row := m.Current()
+	row.Asset.Decimals, row.Asset.MinStep = 13, 1
+	now := row.Quote.Timestamp
+	funds := order.Funds{Cash: new(domain.Decimal("1000"))}
+	v := &m.Ticket
+	press(t, &m, Toggle, FetchOrder, Instrument)
+	v.SetSnapshot(row, funds, now)
+	press(t, &m, Prev, None, Instrument)
+	for _, price := range []*domain.Decimal{&v.Draft.LimitPrice, &v.Draft.StopPrice} {
+		old := *price
+		*price = "1.0000000000001"
+		press(t, &m, Toggle, FetchOrder, Instrument)
+		v.SetSnapshot(row, funds, now)
+		if v.Stage != EditOrder || v.Message == "" {
+			t.Fatal("an unrepresentable price reached confirmation")
+		}
+		*price = old
+	}
+}
+
 func TestCardBlocksUnconfirmedPurchase(t *testing.T) {
 	for _, path := range []string{"portfolio", "market"} {
 		t.Run(path, func(t *testing.T) {
@@ -237,7 +366,7 @@ func TestMarginSelectionAndUpdates(t *testing.T) {
 		}
 	}
 	press(t, &m, Toggle, FetchOrder, Instrument)
-	f.SetSnapshot(row, order.FundsFor(a, row), time.Now())
+	f.SetSnapshot(row, order.FundsFor(a, row), row.Quote.Timestamp)
 	check(false, 1)
 	press(t, &m, Right, None, Instrument)
 	press(t, &m, Up, None, Instrument)
@@ -262,7 +391,7 @@ func TestMarginSelectionAndUpdates(t *testing.T) {
 	check(true, 2)
 	press(t, &m, Toggle, FetchOrder, Instrument)
 	row.Quote = q
-	f.SetSnapshot(row, order.FundsFor(a, row), time.Now())
+	f.SetSnapshot(row, order.FundsFor(a, row), row.Quote.Timestamp)
 	if f.Stage != ReviewOrder {
 		t.Fatal(f.Message)
 	}
@@ -275,12 +404,12 @@ func TestMarginSelectionAndUpdates(t *testing.T) {
 		t.Fatal("lost collateral during review must be visible on return")
 	}
 	press(t, &m, Toggle, FetchOrder, Instrument)
-	f.SetSnapshot(row, order.FundsFor(a, row), time.Now())
+	f.SetSnapshot(row, order.FundsFor(a, row), row.Quote.Timestamp)
 	if f.Stage != EditOrder || f.UseMargin || f.Message == "" || f.Draft.Lots != 2 {
 		t.Fatal("lost collateral should return to editing without changing quantity")
 	}
 	press(t, &m, Toggle, FetchOrder, Instrument)
-	f.SetSnapshot(row, order.FundsFor(a, row), time.Now())
+	f.SetSnapshot(row, order.FundsFor(a, row), row.Quote.Timestamp)
 	if f.Stage != EditOrder || f.Message == "" {
 		t.Fatal("review offered despite insufficient own funds")
 	}
@@ -293,17 +422,17 @@ func TestMarginSelectionAndUpdates(t *testing.T) {
 	press(t, &m, Toggle, FetchOrder, Instrument)
 	unavailable := row
 	unavailable.Quote.Ask = nil
-	f.SetSnapshot(unavailable, order.Funds{Cash: f.Cash}, time.Now())
+	f.SetSnapshot(unavailable, order.Funds{Cash: f.Cash}, row.Quote.Timestamp)
 	if f.Stage != EditOrder || f.UseMargin || f.Message == "" {
 		t.Fatal("missing ask must not leave the margin switch enabled after collateral was lost")
 	}
 	press(t, &m, Back, None, Instrument)
 	press(t, &m, Toggle, FetchOrder, Instrument)
-	f.SetSnapshot(row, order.FundsFor(a, row), time.Now())
+	f.SetSnapshot(row, order.FundsFor(a, row), row.Quote.Timestamp)
 	check(false, 1)
 	press(t, &m, Back, None, Instrument)
 	press(t, &m, ActionY, FetchOrder, Instrument)
-	f.SetSnapshot(row, order.FundsFor(a, row), time.Now())
+	f.SetSnapshot(row, order.FundsFor(a, row), row.Quote.Timestamp)
 	press(t, &m, Up, None, Instrument)
 	if f.CheckMargin || f.UseMargin || !f.CheckPrice {
 		t.Fatal("borrowing leaked into a sale")
