@@ -15,6 +15,10 @@ import (
 func (p *Renderer) Draw(m *app.Model) *image.RGBA {
 	p.box(0, 0, 640, 480, base)
 	switch {
+	case m.Menu.Open:
+		p.navigation(m)
+	case m.Book.Mode != 0:
+		p.orderBook(m)
 	case m.Page == app.Market:
 		if m.Help {
 			p.marketHelp(m)
@@ -27,8 +31,6 @@ func (p *Renderer) Draw(m *app.Model) *image.RGBA {
 		} else {
 			p.analytics(m)
 		}
-	case m.Book.Mode != 0:
-		p.orderBook(m)
 	case m.Interactive && (m.Page == app.Welcome || m.Page == app.EnterKey || m.Page == app.PairPhone):
 		p.deviceLogin(m)
 	case m.Help && m.Page == app.Welcome:
@@ -37,6 +39,12 @@ func (p *Renderer) Draw(m *app.Model) *image.RGBA {
 		p.orderHelp()
 	case m.Ticket.Active():
 		p.orderTicket(m)
+	case m.Page == app.Instrument && m.Depth.Active:
+		if m.Help {
+			p.depthHelp()
+		} else {
+			p.depth(m)
+		}
 	case m.Page == app.Instrument && m.Info:
 		if m.Help {
 			p.infoHelp()
@@ -102,7 +110,7 @@ func (p *Renderer) logoutDialog(leave, interactive bool, problem string) {
 
 // Animate only placeholders visible on the current screen.
 func Animating(m *app.Model) bool {
-	if m.Help || m.ConfirmLogout {
+	if m.Help || m.Menu.Open || m.ConfirmLogout {
 		return false
 	}
 	if m.Book.Mode != 0 {
@@ -145,6 +153,9 @@ func Animating(m *app.Model) bool {
 			}
 		}
 	case app.Instrument:
+		if m.Depth.Active {
+			return m.Depth.Problem == "" && m.Depth.Updated.IsZero()
+		}
 		if m.Info {
 			return m.TradePricesLoading
 		}
@@ -422,9 +433,9 @@ func (p *Renderer) help(m *app.Model) {
 	}
 	if m.Page == app.Instrument && !m.Enlarged {
 		lines[1] = [2]string{"X / Y", "Открыть форму покупки / продажи"}
+		lines[5] = [2]string{"→", "Биржевой стакан выбранной бумаги"}
 		lines[3] = [2]string{p.key("Q", "L1"), "Линия или свечи"}
 		lines[4] = [2]string{p.key("E", "R1"), "Информация о бумаге и добавление в избранное"}
-		lines[5] = [2]string{p.key("Esc", "B"), "Вернуться к списку бумаг"}
 		lines[7] = [2]string{p.key("F1", "Start"), "Закрыть подсказку"}
 	}
 	for i, pair := range lines {

@@ -110,6 +110,8 @@ type Model struct {
 	Portfolio                                 portfolio.Portfolio
 	Analysis                                  Analysis
 	Market                                    Browser
+	Depth                                     Depth
+	Menu                                      Menu
 	Info                                      bool
 	InfoTab                                   int
 	Updated                                   time.Time
@@ -128,6 +130,8 @@ func (m *Model) Clear() {
 	m.Portfolio = portfolio.Portfolio{}
 	m.Analysis = Analysis{}
 	m.Market = Browser{}
+	m.Depth = Depth{}
+	m.Menu = Menu{}
 	m.Info, m.InfoTab = false, 0
 	m.Index, m.Offset, m.CashIndex, m.Period = 0, 0, 0, 0
 	m.Enlarged, m.Line, m.Total = false, false, false
@@ -174,6 +178,8 @@ func (m *Model) SetPortfolio(p portfolio.Portfolio) {
 			m.Page = Holdings
 			m.Enlarged = false
 			m.Info = false
+			m.Depth = Depth{}
+			m.Menu = Menu{}
 		}
 	}
 	m.clamp()
@@ -223,6 +229,9 @@ func (m *Model) HandleAt(k Key, now time.Time) Effect {
 		m.Ticket = Ticket{}
 		return Quit
 	}
+	if m.Menu.Open {
+		return m.menuInput(k, now)
+	}
 	if k == ActionY && (m.Page != Instrument && m.Page != Market && m.Page != Holdings || m.Enlarged || m.Error != "" || m.Book.Mode != 0) {
 		k = Refresh
 	}
@@ -243,10 +252,18 @@ func (m *Model) HandleAt(k Key, now time.Time) Effect {
 			m.Book.Message = "Ключ разрешает только просмотр. Для отмены нужен доступ к торговле."
 			return None
 		}
-		return m.Book.input(k)
+		effect := m.Book.input(k)
+		if m.Book.Mode == 0 && m.Depth.Active {
+			m.Depth = Depth{Active: true}
+		}
+		return effect
 	}
 	if k == Help {
 		m.Hold = Hold{}
+		if !m.Help && m.canOpenMenu() {
+			m.Menu = Menu{Open: true, Item: m.currentSection()}
+			return None
+		}
 		m.Help = !m.Help
 		return None
 	}
@@ -261,7 +278,11 @@ func (m *Model) HandleAt(k Key, now time.Time) Effect {
 		return None
 	}
 	if m.Ticket.Active() {
-		return m.Ticket.handle(k)
+		effect := m.Ticket.handle(k)
+		if !m.Ticket.Active() && m.Depth.Active {
+			m.Depth = Depth{Active: true}
+		}
+		return effect
 	}
 	if m.Page == Analytics {
 		return m.analysisInput(k)
@@ -284,6 +305,9 @@ func (m *Model) HandleAt(k Key, now time.Time) Effect {
 	if k == OrdersKey && (m.Page == Holdings || m.Page == Cash || m.Page == Instrument) {
 		m.Book = Book{Mode: OrderList}
 		return FetchBook
+	}
+	if m.Page == Instrument && m.Depth.Active {
+		return m.depthInput(k, now)
 	}
 	if k == Back {
 		if m.Page == Accounts || (m.Page == Welcome && m.ConfirmFull) {
@@ -348,6 +372,9 @@ func (m *Model) HandleAt(k Key, now time.Time) Effect {
 	case Holdings, Instrument, Cash:
 		if m.Page == Instrument && !m.Enlarged && m.Selected() != "" && m.Error == "" {
 			switch k {
+			case Right:
+				m.Depth = Depth{Active: true}
+				return None
 			case Toggle:
 				return m.openTicket(order.Buy)
 			case ActionY:

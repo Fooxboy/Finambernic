@@ -29,6 +29,7 @@ type Ticket struct {
 	Row                       portfolio.Row
 	UseMargin, CheckMargin    bool
 	FromMarket                bool
+	DepthPrice                domain.Decimal
 	CheckedAt                 time.Time
 	Message                   string
 	CheckPrice                bool
@@ -92,7 +93,15 @@ func (t *Ticket) SetSnapshot(row portfolio.Row, funds order.Funds, now time.Time
 	t.pendingFunds = nil
 	if first {
 		t.UseMargin, t.CheckMargin = false, false
-		draft, err := order.New(row, t.Draft.Side)
+		var draft order.Draft
+		var err error
+		if t.DepthPrice != "" {
+			// A level is an explicit limit, never substitute a newer quote.
+			draft = order.Draft{Symbol: t.Draft.Symbol, Side: t.Draft.Side, Kind: order.Limit, Lots: 1, LimitPrice: t.DepthPrice}
+			_, err = draft.Estimate(row)
+		} else {
+			draft, err = order.New(row, t.Draft.Side)
+		}
 		if err != nil {
 			t.Block(err.Error())
 			return
@@ -260,7 +269,7 @@ func (t *Ticket) handle(k Key) Effect {
 	switch t.Stage {
 	case OrderBlocked:
 		if k == Toggle {
-			*t = Ticket{Stage: LoadingOrder, FromMarket: t.FromMarket, Draft: order.Draft{Side: t.Draft.Side, Symbol: t.Draft.Symbol}}
+			*t = Ticket{Stage: LoadingOrder, FromMarket: t.FromMarket, DepthPrice: t.DepthPrice, Draft: order.Draft{Side: t.Draft.Side, Symbol: t.Draft.Symbol}}
 			return FetchOrder
 		}
 	case EditDigits:

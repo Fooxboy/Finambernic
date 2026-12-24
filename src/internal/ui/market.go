@@ -70,7 +70,11 @@ func (p *Renderer) marketBadge(x, y, width int, key string) {
 func (p *Renderer) marketHeader(m *app.Model) {
 	w := &m.Market
 	p.logo(19, 13)
-	p.text(56, 38, -24, ink, "Инструменты")
+	if w.PickDepth {
+		p.text(56, 38, -21, ink, "Выбор для стакана")
+	} else {
+		p.text(56, 38, -24, ink, "Инструменты")
+	}
 	msg, c := "", muted
 	switch {
 	case w.Loading || len(w.Results) == 0:
@@ -105,7 +109,7 @@ func (p *Renderer) marketHeader(m *app.Model) {
 		p.right(478, baseline, 15, c, msg)
 	}
 	p.marketBadge(499, 14, 53, p.key("F1", "Start"))
-	p.text(560, 33, 15, ink, "Помощь")
+	p.text(560, 33, 15, ink, "Меню")
 	p.box(0, 97, 640, 1, edge)
 	p.marketBadge(16, 63, 31, p.key("Q", "L1"))
 	p.marketBadge(593, 63, 31, p.key("E", "R1"))
@@ -183,7 +187,11 @@ func (p *Renderer) market(m *app.Model) {
 	if w.Starred(w.Results[index].Symbol) {
 		action = "Убрать"
 	}
-	p.footer("↑ ↓", "Выбор", p.key("Enter", "A"), "Открыть", "X", "Поиск", "Y", action, p.key("Esc", "B"), back)
+	open := "Открыть"
+	if w.PickDepth {
+		open = "Стакан"
+	}
+	p.footer("↑ ↓", "Выбор", p.key("Enter", "A"), open, "X", "Поиск", "Y", action, p.key("Esc", "B"), back)
 }
 
 func (p *Renderer) marketEmpty(m *app.Model) {

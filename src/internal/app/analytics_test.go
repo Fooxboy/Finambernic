@@ -187,6 +187,7 @@ func TestAnalysisHelpAndOrderKeys(t *testing.T) {
 	for tab, dismiss := range []Key{Back, Help, Accept} {
 		before := m.Analysis
 		press(t, &m, Help, None, Analytics)
+		press(t, &m, Toggle, None, Analytics)
 		for _, k := range []Key{Prev, Next, Down, Toggle, Refresh, ActionY, OrdersKey} {
 			press(t, &m, k, None, Analytics)
 		}

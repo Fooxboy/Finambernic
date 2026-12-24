@@ -65,7 +65,7 @@ func (p *Renderer) analytics(m *app.Model) {
 	help := p.key("F1", "Start")
 	p.round(499, 14, 53, 26, 5, edge)
 	p.text(525-p.width(-14, help)/2, 32, -14, gold, help)
-	p.text(560, 33, 15, ink, "Помощь")
+	p.text(560, 33, 15, ink, "Меню")
 
 	tab := min(2, max(0, a.Tab))
 	p.box(0, 97, 640, 1, edge)

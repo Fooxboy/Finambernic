@@ -22,7 +22,7 @@ type Browser struct {
 	Results                   []domain.Listing
 	Rows                      map[string]portfolio.Row
 	Card                      domain.Listing
-	Searching                 bool
+	Searching, PickDepth      bool
 	Input                     string
 	KeyRow, KeyCol, Layout    int
 	Matches                   []domain.Listing
@@ -104,6 +104,7 @@ func (m *Model) marketInput(k Key) Effect {
 			w.Query = ""
 			w.resetList()
 		} else {
+			w.PickDepth = false
 			m.Page = Holdings
 		}
 		return None
@@ -160,6 +161,10 @@ func (m *Model) marketInput(k Key) Effect {
 		}
 		w.Card = row
 		m.Page, m.Period, m.Enlarged = Instrument, 0, false
+		if w.PickDepth {
+			w.PickDepth = false
+			m.Depth = Depth{Active: true}
+		}
 		if w.Tab == 0 && w.Query != "" {
 			w.Remember(row.Symbol)
 			return SaveMarket

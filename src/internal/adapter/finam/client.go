@@ -75,7 +75,8 @@ func readOnlyUnary(ctx context.Context, method string, req, reply any, cc *grpc.
 		assets.AssetsService_Clock_FullMethodName, assets.AssetsService_Assets_FullMethodName,
 		assets.AssetsService_GetAsset_FullMethodName, assets.AssetsService_AllAssets_FullMethodName,
 		assets.AssetsService_GetAssetParams_FullMethodName, assets.AssetsService_Schedule_FullMethodName,
-		marketdata.MarketDataService_LastQuote_FullMethodName, marketdata.MarketDataService_Bars_FullMethodName:
+		marketdata.MarketDataService_LastQuote_FullMethodName, marketdata.MarketDataService_Bars_FullMethodName,
+		marketdata.MarketDataService_OrderBook_FullMethodName:
 		return invoke(ctx, method, req, reply, cc, opts...)
 	case orders.OrdersService_PlaceOrder_FullMethodName, orders.OrdersService_CancelOrder_FullMethodName:
 		// Only the specific RPC and request authorized for this write can pass.
@@ -89,7 +90,8 @@ func readOnlyUnary(ctx context.Context, method string, req, reply any, cc *grpc.
 
 func readOnlyStream(ctx context.Context, desc *grpc.StreamDesc, cc *grpc.ClientConn, method string, open grpc.Streamer, opts ...grpc.CallOption) (grpc.ClientStream, error) {
 	switch method {
-	case accounts.AccountsService_SubscribeAccount_FullMethodName, marketdata.MarketDataService_SubscribeQuote_FullMethodName:
+	case accounts.AccountsService_SubscribeAccount_FullMethodName, marketdata.MarketDataService_SubscribeQuote_FullMethodName,
+		marketdata.MarketDataService_SubscribeOrderBook_FullMethodName:
 		return open(ctx, desc, cc, method, opts...)
 	default:
 		return nil, status.Error(codes.PermissionDenied, "RPC disabled locally")

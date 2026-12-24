@@ -88,6 +88,7 @@ func TestInfoScreens(t *testing.T) {
 		m.Handle(app.Next)
 		tradeFrame(t, p, &m, "info-session"+suffix)
 		m.Handle(app.Help)
+		m.Handle(app.Toggle)
 		tradeFrame(t, p, &m, "info-help"+suffix)
 		m.Handle(app.Back)
 		m.Handle(app.Back)

@@ -211,7 +211,7 @@ func (p *Renderer) instrumentInfo(m *app.Model) {
 	if star {
 		action = "Убрать"
 	}
-	p.footer("← →", "Вкладки", "X", action, p.key("Esc", "B"), "График", p.key("F1", "Start"), "Помощь")
+	p.footer("← →", "Вкладки", "X", action, p.key("Esc", "B"), "График", p.key("F1", "Start"), "Меню")
 }
 
 func (p *Renderer) infoHelp() {

@@ -150,7 +150,7 @@ func TestHoldingSelectionPagingAndChart(t *testing.T) {
 		key    Key
 		period string
 	}{
-		{Up, "H1"}, {Right, "D"}, {Up, "M5"}, {Down, "D"}, {Left, "H1"},
+		{Up, "H1"}, {Up, "D"}, {Up, "M5"}, {Down, "D"}, {Left, "H1"},
 	} {
 		press(t, &m, step.key, None, Instrument)
 		if Periods[m.Period] != step.period {
@@ -213,6 +213,7 @@ func TestHelpBlocksNavigationAndEffects(t *testing.T) {
 	m := Model{Page: Holdings, Portfolio: samplePortfolio("a", "b")}
 	for _, dismiss := range []Key{Help, Back, Accept} {
 		press(t, &m, Help, None, Holdings)
+		press(t, &m, Toggle, None, Holdings)
 		for _, blocked := range []Key{Next, Down, Toggle, Refresh} {
 			press(t, &m, blocked, None, Holdings)
 		}

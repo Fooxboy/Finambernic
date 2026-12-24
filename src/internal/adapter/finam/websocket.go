@@ -21,6 +21,7 @@ import (
 
 type wsData struct {
 	AccountID string   `json:"account_id,omitempty"`
+	Symbol    string   `json:"symbol,omitempty"`
 	Symbols   []string `json:"symbols,omitempty"`
 }
 
@@ -88,7 +89,7 @@ func subscribe[T any, P interface {
 // Account and viewport subscriptions have independent cancellation and retry
 // lifetimes. One connection per active stream, never one per instrument.
 func (c *Client) subscribeWS(ctx context.Context, req wsRequest, emit func(json.RawMessage) error) error {
-	if req.Type != "QUOTES" && req.Type != "ACCOUNT" {
+	if req.Type != "QUOTES" && req.Type != "ACCOUNT" && req.Type != "ORDER_BOOK" {
 		return status.Error(codes.PermissionDenied, "WebSocket: unsupported subscription")
 	}
 	// Reuse only the short-lived token already authorized for this exact

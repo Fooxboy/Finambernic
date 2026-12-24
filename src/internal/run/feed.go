@@ -64,6 +64,7 @@ type Feed struct {
 	stopQuotes       context.CancelFunc
 	browsing         bool
 	analysis         *analysisLoad
+	depth            *depthLoad
 }
 
 func Start(parent context.Context, src Source, id string, watch Watch) *Feed {
@@ -576,6 +577,9 @@ func (f *Feed) Poll(m *app.Model, now time.Time) bool {
 	}
 	if !m.Updated.IsZero() {
 		f.reconcile(m, now)
+	}
+	if f.pollDepth(m, now) {
+		changed = true
 	}
 	// A subscription can be silent for individual instruments. Stop showing
 	// loading dots after the initial wait, even if other symbols keep ticking.

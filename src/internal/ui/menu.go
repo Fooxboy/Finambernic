@@ -1,0 +1,108 @@
+package ui
+
+import (
+	"fmt"
+	"image/color"
+
+	"github.com/Fooxboy/Finambernic/src/internal/app"
+)
+
+func (p *Renderer) navigation(m *app.Model) {
+	p.logo(19, 15)
+	p.text(56, 40, -25, ink, "Меню")
+	if m.Account >= 0 && m.Account < len(m.Accounts) {
+		name, _ := accountLabels(m.Accounts[m.Account])
+		p.label(260, 37, 17, 245, muted, name)
+	}
+	p.marketBadge(513, 16, 54, p.key("F1", "Start"))
+	p.text(576, 35, 15, ink, "Назад")
+	depth := "Выбрать бумагу"
+	if symbol := m.MenuSymbol(); symbol != "" {
+		depth = displaySymbol(symbol)
+	}
+	items := [...]struct{ title, detail string }{
+		app.NavHoldings:  {"Портфель", fmt.Sprintf("Позиций  ·  %d", len(m.Portfolio.Rows))},
+		app.NavMarket:    {"Рынок", "Поиск инструментов"},
+		app.NavFavorites: {"Избранное", fmt.Sprintf("В списке  ·  %d", len(m.Market.Favorites))},
+		app.NavDepth:     {"Стакан", depth},
+		app.NavAnalysis:  {"Аналитика", "Доход и структура"},
+		app.NavOrders:    {"Заявки", "Активные и все"},
+		app.NavCash:      {"Деньги", "Остатки по валютам"},
+		app.NavAccounts:  {"Счета", "Выбрать счёт"},
+	}
+	for i, it := range items {
+		x, y := 16+(i%2)*310, 61+(i/2)*94
+		key := app.Section(i)
+		fg, bg := ink, surface
+		if key == m.Menu.Item {
+			fg, bg = gold, focus
+			p.round(x, y, 298, 84, 11, gold)
+		}
+		p.round(x+2, y+2, 294, 80, 9, bg)
+		p.round(x+15, y+18, 48, 48, 12, base)
+		p.menuIcon(key, x+39, y+42)
+		p.text(x+77, y+36, -21, fg, it.title)
+		p.label(x+77, y+61, 16, 207, muted, it.detail)
+	}
+	keys := []string{"↑↓ ←→", "Выбор", p.key("Enter", "A"), "Открыть", "X", "Помощь"}
+	if m.Page == app.Holdings {
+		keys = append(keys, "Y", "Обновить")
+	}
+	p.footer(append(keys, p.key("Esc", "B"), "Назад")...)
+}
+
+// Each glyph is drawn at the console's native scale. The built-in typeface
+// does not contain gamepad or finance symbols.
+func (p *Renderer) menuIcon(section app.Section, x, y int) {
+	frame := func(dx, dy, w, h, r int, c color.RGBA) {
+		p.round(x+dx, y+dy, w, h, r, c)
+		p.round(x+dx+2, y+dy+2, w-4, h-4, r-2, base)
+	}
+	switch section {
+	case app.NavHoldings:
+		frame(-7, -12, 14, 9, 3, gold)
+		frame(-15, -7, 30, 20, 4, gold)
+		p.box(x-13, y+1, 26, 2, gold)
+		p.round(x-3, y, 6, 6, 2, gold)
+	case app.NavMarket:
+		for i, v := range []struct {
+			top, h int
+			c      color.RGBA
+		}{{1, 9, chartUp}, {-5, 10, chartDown}, {-11, 13, chartUp}} {
+			cx := x - 10 + 10*i
+			p.box(cx-1, y+v.top-4, 2, v.h+8, v.c)
+			p.round(cx-3, y+v.top, 6, v.h, 1, v.c)
+		}
+	case app.NavFavorites:
+		p.marketStar(x, y, true)
+	case app.NavDepth:
+		for i, w := range []int{14, 23, 29, 21, 12, 25} {
+			c := chartDown
+			if i > 2 {
+				c = chartUp
+			}
+			p.round(x-14, y-14+i*5, w, 3, 1, c)
+		}
+	case app.NavAnalysis:
+		p.round(x-14, y-14, 28, 28, 14, gold)
+		p.box(x-1, y-14, 15, 15, base)
+		p.round(x+1, y-15, 14, 14, 7, chartUp)
+		p.box(x+1, y-8, 14, 7, chartUp)
+		p.box(x+1, y-15, 7, 14, chartUp)
+		p.round(x-8, y-8, 16, 16, 8, base)
+	case app.NavOrders:
+		frame(-12, -14, 24, 29, 4, gold)
+		p.round(x-6, y-16, 12, 6, 2, gold)
+		for i, w := range []int{13, 13, 8} {
+			p.box(x-6, y-5+i*6, w, 2, gold)
+		}
+	case app.NavCash:
+		frame(-15, -10, 30, 21, 4, chartUp)
+		p.round(x-5, y-5, 10, 11, 5, chartUp)
+		p.box(x-11, y-1, 3, 3, chartUp)
+		p.box(x+8, y-1, 3, 3, chartUp)
+	case app.NavAccounts:
+		frame(-7, -14, 14, 14, 7, gold)
+		frame(-13, 3, 26, 12, 6, gold)
+	}
+}

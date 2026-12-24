@@ -254,6 +254,7 @@ func (t *terminal) applyBook(r bookReply, now time.Time) {
 		m.Ticket = app.Ticket{}
 		m.Page, m.Enlarged, m.Info = app.Holdings, false, false
 		m.Market.Card = domain.Listing{}
+		m.Depth = app.Depth{}
 		b.Show(r.state)
 		b.Updated = now
 		if r.message != "" {

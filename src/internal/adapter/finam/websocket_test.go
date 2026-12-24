@@ -32,6 +32,10 @@ func (s *brokenStreams) SubscribeQuote(*md.SubscribeQuoteRequest, grpc.ServerStr
 	s.calls.Add(1)
 	return status.Error(s.code, "upstream connect error: private")
 }
+func (s *brokenStreams) SubscribeOrderBook(*md.SubscribeOrderBookRequest, grpc.ServerStreamingServer[md.SubscribeOrderBookResponse]) error {
+	s.calls.Add(1)
+	return status.Error(s.code, "upstream connect error: private")
+}
 func (s *brokenStreams) SubscribeAccount(*accounts.GetAccountRequest, grpc.ServerStreamingServer[accounts.GetAccountResponse]) error {
 	s.calls.Add(1)
 	return status.Error(s.code, "upstream connect error: private")
@@ -60,12 +64,14 @@ func fallbackClient(t *testing.T, code codes.Code, want string, serve func(*webs
 			Action, Type, Token string
 			Data                struct {
 				Account string `json:"account_id"`
+				Symbol  string
 				Symbols []string
 			}
 		}
 		if websocket.Message.Send(ws, `{"type":"EVENT","event_info":{"event":"HANDSHAKE_SUCCESS"}}`) != nil ||
 			websocket.JSON.Receive(ws, &cmd) != nil || cmd.Action != "SUBSCRIBE" || cmd.Type != want || cmd.Token != "test-token" ||
-			want == "ACCOUNT" && cmd.Data.Account != "account1" || want == "QUOTES" && !slices.Equal(cmd.Data.Symbols, []string{"AFLT@MISX"}) {
+			want == "ACCOUNT" && cmd.Data.Account != "account1" || want == "QUOTES" && !slices.Equal(cmd.Data.Symbols, []string{"AFLT@MISX"}) ||
+			want == "ORDER_BOOK" && (cmd.Data.Symbol != "AFLT@MISX" || len(cmd.Data.Symbols) != 0 || cmd.Data.Account != "") {
 			t.Error("incorrect subscription command")
 			return
 		}
@@ -160,6 +166,7 @@ func TestWebSocketNoFallbackAfterDenial(t *testing.T) {
 	for _, err := range []error{
 		c.SubscribeAccount(ctx, "account1", func(domain.Account) error { return nil }),
 		c.SubscribeQuote(ctx, []string{"AFLT@MISX"}, func(domain.Quote) error { return nil }),
+		c.SubscribeOrderBook(ctx, "AFLT@MISX", func(domain.Depth) error { return nil }),
 	} {
 		if status.Code(err) != codes.PermissionDenied || strings.Contains(err.Error(), "private") {
 			t.Fatal("denial hidden or exposed")

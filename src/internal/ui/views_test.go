@@ -171,6 +171,7 @@ func TestScreens(t *testing.T) {
 	m.Handle(app.Next)
 	render("cash")
 	m.Handle(app.Help)
+	m.Handle(app.Toggle)
 	render("help")
 	r, err = New(false)
 	if err != nil {
