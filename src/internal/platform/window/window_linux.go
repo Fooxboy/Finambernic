@@ -51,13 +51,12 @@ func (s *sdl) bind(lib uintptr) error {
 	return nil
 }
 
-// SDL_Event is a 56-byte union. Button, hat and keyboard events share offsets
-// 12 and 13, with the physical keyboard scancode at offset 16.
+// SDL_Event is a 56-byte union. SDL_WindowEvent.event, button index and
+// keyboard state share offset 12. Offset 13 is "repeat" for keyboard events.
 type sdlEvent struct {
 	kind          uint32
 	_             uint32
-	windowEvent   uint8
-	_             [3]byte
+	_             uint32 // windowID or joystick instance ID
 	button, state uint8
 	_             uint16
 	scan          int32
@@ -66,47 +65,74 @@ type sdlEvent struct {
 }
 
 const (
-	sdlQuit           = 0x100
-	sdlWindow         = 0x200
-	sdlKeyDown        = 0x300
-	sdlJoyHat         = 0x602
-	sdlJoyDown        = 0x603
-	sdlControllerDown = 0x651
-	sdlRendererReset  = 0x2001
+	sdlQuit               = 0x100
+	sdlTerminating        = 0x101
+	sdlWillBackground     = 0x103
+	sdlDidBackground      = 0x104
+	sdlWillForeground     = 0x105
+	sdlDidForeground      = 0x106
+	sdlWindow             = 0x200
+	sdlKeyDown            = 0x300
+	sdlKeyUp              = 0x301
+	sdlJoyHat             = 0x602
+	sdlJoyDown            = 0x603
+	sdlJoyUp              = 0x604
+	sdlJoyRemoved         = 0x606
+	sdlControllerDown     = 0x651
+	sdlControllerUp       = 0x652
+	sdlControllerRemoved  = 0x654
+	sdlControllerRemapped = 0x655
+	sdlRendererReset      = 0x2001
 )
 
 // Use physical labels on the Anbernic pad. The generic SDL mapping on some
 // firmware versions swaps both A/B and X/Y to match Xbox button positions.
-var anbernicButtons = [...]Key{Accept, Back, Refresh, Toggle, Prev, Next, 0, Help}
-var controllerButtons = [...]Key{Accept, Back, Toggle, Refresh, 0, 0, Help, 0, 0, Prev, Next, Up, Down, Left, Right}
+var anbernicButtons = [...]Key{Accept, Back, ActionY, Toggle, Prev, Next, OrdersKey, Help}
+var controllerButtons = [...]Key{Accept, Back, Toggle, ActionY, OrdersKey, 0, Help, 0, 0, Prev, Next, Up, Down, Left, Right}
 var keyboard = [...]Key{
-	8: Next, 20: Prev, 21: Refresh, 27: Toggle, // E Q R X
+	8: Next, 18: OrdersKey, 20: Prev, 21: Refresh, 27: Toggle, 28: ActionY, // E O Q R X Y
 	40: Accept, 41: Back, 42: Back, 58: Help, // Enter Esc Backspace F1
-	79: Right, 80: Left, 81: Down, 82: Up,
+	79: Right, 80: Left, 81: Down, 82: Up, 88: Accept, // arrows, keypad Enter
+}
+
+func buttonKey(k Key, released bool) Key {
+	if !released {
+		return k
+	}
+	if k == Accept {
+		return ReleaseAccept
+	}
+	return 0
 }
 
 func (e sdlEvent) key(rawPad bool) Key {
 	switch e.kind {
-	case sdlQuit:
+	case sdlQuit, sdlTerminating:
 		return Close
+	case sdlWillBackground, sdlDidBackground, sdlWillForeground, sdlDidForeground,
+		sdlJoyRemoved, sdlControllerRemoved, sdlControllerRemapped, sdlRendererReset:
+		return CancelHold
 	case sdlWindow:
-		if e.windowEvent == 14 { // SDL_WINDOWEVENT_CLOSE
+		switch e.button {
+		case 2, 7, 13: // hidden, minimized, focus lost
+			return CancelHold
+		case 14: // SDL_WINDOWEVENT_CLOSE
 			return Close
 		}
-	case sdlKeyDown:
+	case sdlKeyDown, sdlKeyUp:
 		if e.scan >= 0 && int(e.scan) < len(keyboard) {
 			k := keyboard[e.scan]
-			if e.state == 0 || k == Up || k == Down || k == Left || k == Right {
-				return k
+			if e.kind == sdlKeyUp || e.state == 0 || k == Up || k == Down || k == Left || k == Right {
+				return buttonKey(k, e.kind == sdlKeyUp)
 			}
 		}
-	case sdlControllerDown:
+	case sdlControllerDown, sdlControllerUp:
 		if !rawPad && int(e.button) < len(controllerButtons) {
-			return controllerButtons[e.button]
+			return buttonKey(controllerButtons[e.button], e.kind == sdlControllerUp)
 		}
-	case sdlJoyDown:
+	case sdlJoyDown, sdlJoyUp:
 		if rawPad && int(e.button) < len(anbernicButtons) {
-			return anbernicButtons[e.button]
+			return buttonKey(anbernicButtons[e.button], e.kind == sdlJoyUp)
 		}
 	case sdlJoyHat:
 		if rawPad && e.button == 0 {
@@ -123,6 +149,45 @@ func (e sdlEvent) key(rawPad bool) Key {
 		}
 	}
 	return 0
+}
+
+// Controller events can continue while another window has focus.
+type sdlInput struct {
+	background, hidden, minimized, unfocused, held bool
+}
+
+func (in *sdlInput) key(e sdlEvent, rawPad bool) Key {
+	switch e.kind {
+	case sdlWillBackground, sdlDidBackground, sdlWillForeground:
+		in.background = true
+	case sdlDidForeground:
+		in.background = false
+	case sdlWindow:
+		switch e.button {
+		case 1, 2: // shown, hidden
+			in.hidden = e.button == 2
+		case 7, 8, 9: // minimized, maximized, restored
+			in.minimized = e.button == 7
+		case 12, 13: // focus gained, lost
+			in.unfocused = e.button == 13
+		}
+	}
+	k := e.key(rawPad)
+	switch k {
+	case CancelHold, ReleaseAccept, Close:
+		in.held = false
+	default:
+		if in.background || in.hidden || in.minimized || in.unfocused {
+			return 0
+		}
+		if k == Accept {
+			if in.held {
+				return 0
+			}
+			in.held = true
+		}
+	}
+	return k
 }
 
 func (s *sdl) openPad() (raw bool, closePad func()) {
@@ -196,14 +261,21 @@ func Run(frame func([]Key) (*image.RGBA, bool)) error {
 	ticker := time.NewTicker(25 * time.Millisecond)
 	defer ticker.Stop()
 	var event sdlEvent
+	var input sdlInput
+	var clock frameClock
 	var last *image.RGBA
 	keys := make([]Key, 0, 8)
 	for {
 		keys = keys[:0]
 		redraw, reset := false, false
-		for i := 0; i < 128 && s.PollEvent(&event) != 0; i++ {
-			if k := event.key(raw); k != 0 {
+		const maxEvents = 128
+		for i := 0; i < maxEvents && s.PollEvent(&event) != 0; i++ {
+			if k := input.key(event, raw); k != 0 {
 				keys = append(keys, k)
+			}
+			if i == maxEvents-1 {
+				// There may still be a release waiting in the queue.
+				keys = append(keys, CancelHold)
 			}
 			if event.kind == sdlWindow {
 				redraw = true
@@ -212,7 +284,7 @@ func Run(frame func([]Key) (*image.RGBA, bool)) error {
 				reset = true
 			}
 		}
-		img, done := frame(keys)
+		img, done := frame(clock.check(keys, time.Now()))
 		if done {
 			return nil
 		}

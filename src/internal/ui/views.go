@@ -15,10 +15,16 @@ import (
 func (p *Renderer) Draw(m *app.Model) *image.RGBA {
 	p.box(0, 0, 640, 480, base)
 	switch {
+	case m.Book.Mode != 0:
+		p.orderBook(m)
 	case m.Interactive && (m.Page == app.Welcome || m.Page == app.EnterKey || m.Page == app.PairPhone):
 		p.deviceLogin(m)
 	case m.Help && m.Page == app.Welcome:
 		p.connectHelp()
+	case m.Ticket.Active() && m.Help:
+		p.orderHelp()
+	case m.Ticket.Active():
+		p.orderTicket(m)
 	case m.Help:
 		p.help(m)
 	case m.Page == app.Welcome:
@@ -46,12 +52,16 @@ func (p *Renderer) Draw(m *app.Model) *image.RGBA {
 		p.holdings(m)
 	}
 	if m.ConfirmLogout {
-		p.logoutDialog(m.LogoutSelected, m.Interactive)
+		if m.CanResume && m.Page == app.Accounts {
+			p.exitMenu(m)
+		} else {
+			p.logoutDialog(m.ExitChoice == 1, m.Interactive, m.ExitError)
+		}
 	}
 	return p.img
 }
 
-func (p *Renderer) logoutDialog(leave, interactive bool) {
+func (p *Renderer) logoutDialog(leave, interactive bool, problem string) {
 	shade := image.NewUniform(color.RGBA{A: 176})
 	draw.Draw(p.img, p.img.Bounds(), shade, image.Point{}, draw.Over)
 	p.round(90, 112, 460, 214, 15, edge)
@@ -62,7 +72,11 @@ func (p *Renderer) logoutDialog(leave, interactive bool) {
 	if interactive {
 		note = "Для нового входа понадобится ключ."
 	}
-	p.text(118, 221, 18, muted, note)
+	if problem != "" {
+		p.label(118, 221, 16, 405, chartDown, problem)
+	} else {
+		p.text(118, 221, 18, muted, note)
+	}
 	p.button(118, 250, 194, "Остаться", !leave)
 	p.button(328, 250, 194, "Выйти", leave)
 	p.footer("← →", "Выбор", p.key("Enter", "A"), "Подтвердить", p.key("Esc", "B"), "Отмена")
@@ -96,7 +110,7 @@ func (p *Renderer) welcome(m *app.Model) {
 		p.box(x+8, y-h/2-24, 2, h+48, c)
 		p.round(x, y-h/2, 18, h, 4, c)
 	}
-	p.text(26, 114, -16, gold, "FINAM TRADE   /   ПОРТФЕЛЬ")
+	p.text(26, 114, -16, gold, "ПОРТФЕЛЬ   /   ТОРГОВЛЯ")
 	title := "Ваши инвестиции"
 	a, b := "Позиции, цены и графики", "на одном экране."
 	button := "Подключить Финам"
@@ -131,7 +145,7 @@ func (p *Renderer) welcome(m *app.Model) {
 		extra = m.Error
 	}
 	if m.ConfirmFull {
-		extra = "Ключ разрешает торговлю. Здесь доступен только просмотр."
+		extra = "Ключ разрешает торговлю. Перед отправкой проверьте заявку."
 	}
 	p.label(26, 385, 17, 590, muted, extra)
 	back := "Выход"
@@ -149,6 +163,15 @@ func accountAmount(card app.AccountCard) string {
 	return amount
 }
 
+// Show the number only once when it doubles as the account name.
+func accountLabels(card app.AccountCard) (name, number string) {
+	alias := strings.TrimSpace(card.Alias)
+	if alias == "" || alias == card.Number {
+		return card.Number, ""
+	}
+	return alias, card.Number
+}
+
 func (p *Renderer) accounts(m *app.Model) {
 	p.brand(true)
 	p.text(23, 102, -29, ink, "Выберите счёт")
@@ -163,12 +186,22 @@ func (p *Renderer) accounts(m *app.Model) {
 		if active {
 			c = gold
 		}
-		p.label(35, y+34, -23, 273, c, card.Alias)
-		detail := card.Masked
-		if card.Kind != "" {
-			detail = card.Kind + "   ·   " + detail
+		name, detail := accountLabels(card)
+		if card.Kind != "" && detail != "" {
+			detail = card.Kind + " · " + detail
+		} else if detail == "" {
+			detail = card.Kind
 		}
-		p.label(35, y+61, 17, 306, muted, detail)
+		baseline := y + 49
+		if detail != "" {
+			baseline = y + 34
+			p.number(35, y+61, 17, 306, false, muted, detail)
+		}
+		if name == card.Number {
+			p.number(35, baseline, -23, 306, false, c, name)
+		} else {
+			p.label(35, baseline, -23, 306, c, name)
+		}
 		switch {
 		case card.Loading:
 			p.progress(449, y+38, 152, m.Spinner)
@@ -183,7 +216,11 @@ func (p *Renderer) accounts(m *app.Model) {
 		note = "Не удалось прочитать подписи из accounts.json."
 	}
 	p.label(23, 412, 17, 600, muted, note)
-	p.footer("↑ ↓", "Выбор", p.key("Enter", "A"), "Портфель", p.key("R", "Y"), "Обновить", p.key("Esc", "B"), "Выйти…")
+	exit := "Выйти…"
+	if m.CanResume {
+		exit = "Выход…"
+	}
+	p.footer("↑ ↓", "Выбор", p.key("Enter", "A"), "Портфель", p.key("R", "Y"), "Обновить", p.key("Esc", "B"), exit)
 }
 
 func (p *Renderer) selection(y, h int, active bool) {
@@ -197,25 +234,38 @@ func (p *Renderer) selection(y, h int, active bool) {
 
 func (p *Renderer) head(m *app.Model, title string) {
 	p.logo(19, 10)
-	p.label(56, 35, -24, 242, ink, title)
-	if m.Account < len(m.Accounts) {
-		p.label(308, 33, -16, 92, muted, m.Accounts[m.Account].Alias)
-	}
 	stamp := "Снимок " + m.Updated.Format("15:04:05")
+	status, tone := "", gold
 	accountFailed := m.AccountOffline && !m.AccountRetrying
 	quotesFailed := m.QuotesOffline && !m.QuotesRetrying
 	switch {
 	case accountFailed || quotesFailed:
-		p.right(621, 41, -14, chartDown, sources(accountFailed, quotesFailed)+" · нет обновлений")
+		status, tone = sources(accountFailed, quotesFailed)+" · нет обновлений", chartDown
 	case m.AccountRetrying || m.QuotesRetrying:
-		p.right(621, 41, -14, gold, "Обновляем "+strings.ToLower(sources(m.AccountRetrying, m.QuotesRetrying))+"…")
+		status = "Обновляем " + strings.ToLower(sources(m.AccountRetrying, m.QuotesRetrying)) + "…"
 	case m.AccountPolling || m.QuotesPolling:
-		p.right(621, 41, -14, gold, sources(m.AccountPolling, m.QuotesPolling)+" · раз в 15 с")
-	default:
+		status = sources(m.AccountPolling, m.QuotesPolling) + " · раз в 15 с"
+	}
+	end := 605 - p.width(16, stamp)
+	if status == "" {
 		p.right(621, 33, 16, muted, stamp)
+	} else {
+		end = 605 - max(p.width(14, stamp), p.width(-14, status))
+		p.right(621, 21, 14, muted, stamp)
+		p.right(621, 41, -14, tone, status)
+	}
+	var name string
+	if m.Account >= 0 && m.Account < len(m.Accounts) {
+		name, _ = accountLabels(m.Accounts[m.Account])
+	}
+	x := 56 + min(242, p.width(-24, title)) + 18
+	if name != "" && x+p.width(-16, name) > end {
+		p.label(56, 23, -20, end-56, ink, title)
+		p.label(56, 43, -15, end-56, muted, name)
 		return
 	}
-	p.right(621, 21, 14, muted, stamp)
+	p.label(56, 35, -24, 242, ink, title)
+	p.text(x, 33, -16, muted, name)
 }
 
 func sources(account, quotes bool) string {
@@ -260,16 +310,25 @@ func (p *Renderer) connectHelp() {
 func (p *Renderer) help(m *app.Model) {
 	p.logo(19, 10)
 	p.text(56, 35, -24, ink, "Управление")
-	for i, pair := range [][2]string{
+	lines := [][2]string{
 		{"↑ ↓", "Выбор строки или периода графика"},
 		{"← →", "Листать портфель по четыре строки"},
 		{p.key("Enter", "A"), "Выбрать, открыть или увеличить график"},
 		{"X", "За день / с открытия позиции · вид графика"},
 		{p.key("Q / E", "L1 / R1"), "Переключить позиции и деньги"},
 		{p.key("R", "Y"), "Заново загрузить портфель и котировки"},
+		{p.key("O", "Select"), "Открыть список заявок"},
 		{p.key("Esc", "B"), "Назад · в списке счетов — запрос на выход"},
-	} {
-		y := 76 + i*34
+	}
+	if m.Page == app.Instrument && !m.Enlarged {
+		lines[1] = [2]string{"X / Y", "Открыть форму покупки / продажи"}
+		lines[3] = [2]string{p.key("Q", "L1"), "Линия или свечи"}
+		lines[4] = [2]string{p.key("E", "R1"), "Перейти к остаткам денег"}
+		lines[5] = [2]string{p.key("Esc", "B"), "Вернуться к позициям портфеля"}
+		lines[7] = [2]string{p.key("F1", "Start"), "Закрыть подсказку"}
+	}
+	for i, pair := range lines {
+		y := 69 + i*32
 		p.text(24, y, -17, gold, pair[0])
 		p.label(118, y, 17, 495, ink, pair[1])
 	}
@@ -293,5 +352,26 @@ func (p *Renderer) help(m *app.Model) {
 		p.text(24, 378, 16, muted, "Под ценой — время котировки (МСК) или источник «счёт».")
 		p.text(24, 403, 16, muted, "Прочерк — нет данных или нельзя надёжно оценить позицию.")
 	}
+	p.footer(p.key("Esc", "B"), "Назад", p.key("F1", "Start"), "Закрыть подсказку")
+}
+
+func (p *Renderer) orderHelp() {
+	p.logo(19, 10)
+	p.text(56, 35, -24, ink, "Как подать заявку")
+	for i, item := range [][2]string{
+		{p.key("Q / E", "L1 / R1"), "Выбрать тип заявки. Срок действия — день"},
+		{"↑ ↓", "Выбрать количество, условие или цену"},
+		{"← →", "Изменить значение или выбрать действие"},
+		{p.key("Enter", "A"), "Ввести по цифрам или применить ввод"},
+		{"X", "Обновить данные и проверить заявку"},
+		{p.key("Esc", "B"), "Отменить ввод или вернуться назад"},
+	} {
+		p.text(24, 84+i*37, -17, gold, item[0])
+		p.text(120, 84+i*37, 17, ink, item[1])
+	}
+	p.round(16, 300, 608, 122, 10, surface)
+	p.text(31, 332, -18, gold, "Для отправки проверьте счёт, сторону и объём.")
+	p.text(31, 364, 16, ink, "Выберите «Отправить» и удерживайте "+p.key("Enter", "A")+" одну секунду.")
+	p.text(31, 393, 16, muted, "Отпустите раньше, чтобы прервать подтверждение.")
 	p.footer(p.key("Esc", "B"), "Назад", p.key("F1", "Start"), "Закрыть подсказку")
 }

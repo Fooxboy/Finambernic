@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/Fooxboy/Finambernic/src/internal/domain"
+	"github.com/Fooxboy/Finambernic/src/internal/order"
 	"github.com/Fooxboy/Finambernic/src/internal/portfolio"
 )
 
@@ -23,6 +24,10 @@ const (
 	Refresh
 	Help
 	Close
+	ActionY
+	ReleaseAccept
+	CancelHold
+	OrdersKey
 )
 
 type Page int
@@ -50,6 +55,14 @@ const (
 	Quit
 	StartPairing
 	ApprovePairing
+	FetchOrder
+	SaveAndQuit
+	RestoreLogin
+	ForgetLogin
+	FetchBook
+	PlaceTrade
+	CancelTrade
+	ResolveTrade
 )
 
 const PageSize = 4
@@ -62,9 +75,9 @@ type History struct {
 	Failed bool
 }
 
-// AccountCard contains only the masked identifier and fields needed for selection.
+// AccountCard.Number is for display. Requests always use the broker's raw ID.
 type AccountCard struct {
-	Masked, Alias, Kind string
+	Number, Alias, Kind string
 	Equity              *domain.Decimal
 	EquityCurrency      string
 	Loading, Failed     bool
@@ -73,11 +86,17 @@ type AccountCard struct {
 type Model struct {
 	Page                                      Page
 	Interactive, PhoneSelected                bool
+	ViewOnly                                  bool
 	Keyboard                                  Keyboard
 	Pair                                      Pairing
+	Ticket                                    Ticket
+	Book                                      Book
+	Hold                                      Hold
 	Help, Enlarged, Line, Total               bool
 	Busy, ConfirmFull                         bool
-	ConfirmLogout, LogoutSelected             bool
+	ConfirmLogout, CanResume, Restoring       bool
+	ExitChoice                                int
+	ExitError                                 string
 	Error                                     string
 	Accounts                                  []AccountCard
 	Spinner                                   int
@@ -93,6 +112,8 @@ type Model struct {
 }
 
 func (m *Model) Clear() {
+	m.Ticket = Ticket{}
+	m.Book, m.Hold = Book{}, Hold{}
 	m.Portfolio = portfolio.Portfolio{}
 	m.Index, m.Offset, m.CashIndex, m.Period = 0, 0, 0, 0
 	m.Enlarged, m.Line, m.Total = false, false, false
@@ -124,11 +145,17 @@ func (m *Model) SetPortfolio(p portfolio.Portfolio) {
 			}
 		}
 		if m.Page == Instrument && m.Selected() != symbol {
+			m.Ticket = Ticket{}
+			m.Hold = Hold{}
+			m.Help = false
 			m.Page = Holdings
 			m.Enlarged = false
 		}
 	}
 	m.clamp()
+	if m.Ticket.Active() && m.Selected() != "" && m.Selected() == m.Ticket.Draft.Symbol {
+		m.Ticket.updateQuote(m.Portfolio.Rows[m.Index].Quote)
+	}
 }
 
 func (m *Model) clamp() {
@@ -139,28 +166,54 @@ func (m *Model) clamp() {
 }
 
 func (m *Model) Handle(k Key) Effect {
-	if k == Close {
-		m.Keyboard.Clear()
-		m.Pair = Pairing{}
-		return Quit
-	}
-	if m.ConfirmLogout {
-		switch k {
-		case Left, Right:
-			m.LogoutSelected = k == Right
-		case Back, Accept:
-			if k == Accept && m.LogoutSelected {
-				m.resetLogin()
-				return Logout
+	return m.HandleAt(k, time.Now())
+}
+
+func (m *Model) HandleAt(k Key, now time.Time) Effect {
+	if k == CancelHold || k == ReleaseAccept {
+		m.Hold = Hold{Armed: k == ReleaseAccept && m.Hold.Armed}
+		if k == CancelHold && m.reviewing() {
+			m.Help = false
+			if m.Book.Mode != 0 {
+				m.Book.Mode = OrderDetail
+				return FetchBook
 			}
-			m.ConfirmLogout, m.LogoutSelected = false, false
+			m.Ticket.Stage = EditOrder
+			m.Ticket.Message = "Подтверждение прервано. Проверьте заявку заново."
 		}
 		return None
+	}
+	if k == Close {
+		m.Hold = Hold{}
+		m.Keyboard.Clear()
+		m.Pair = Pairing{}
+		m.Ticket = Ticket{}
+		return Quit
+	}
+	if k == ActionY && (m.Page != Instrument || m.Enlarged || m.Error != "" || m.Book.Mode != 0) {
+		k = Refresh
+	}
+	if m.ConfirmLogout {
+		return m.exitInput(k)
 	}
 	if m.Interactive && (m.Page == Welcome || m.Page == EnterKey || m.Page == PairPhone) {
 		return m.loginInput(k)
 	}
+	if m.Book.Writing() {
+		return None
+	}
+	if !m.Help && m.reviewing() && (m.Book.Mode != 0 || k != Help) {
+		return m.reviewInput(k, now)
+	}
+	if m.Book.Mode != 0 {
+		if m.ViewOnly && m.Book.Mode == OrderDetail && k == Accept && m.Book.Current.CanCancel() {
+			m.Book.Message = "Ключ разрешает только просмотр. Для отмены нужен доступ к торговле."
+			return None
+		}
+		return m.Book.input(k)
+	}
 	if k == Help {
+		m.Hold = Hold{}
 		m.Help = !m.Help
 		return None
 	}
@@ -170,9 +223,16 @@ func (m *Model) Handle(k Key) Effect {
 		}
 		return None
 	}
+	if m.Ticket.Active() {
+		return m.Ticket.handle(k)
+	}
+	if k == OrdersKey && (m.Page == Holdings || m.Page == Cash || m.Page == Instrument) {
+		m.Book = Book{Mode: OrderList}
+		return FetchBook
+	}
 	if k == Back {
 		if m.Page == Accounts || (m.Page == Welcome && m.ConfirmFull) {
-			m.ConfirmLogout, m.LogoutSelected = true, false
+			m.ConfirmLogout, m.ExitChoice, m.ExitError = true, 0, ""
 			return None
 		}
 		switch m.Page {
@@ -228,6 +288,17 @@ func (m *Model) Handle(k Key) Effect {
 			}
 		}
 	case Holdings, Instrument, Cash:
+		if m.Page == Instrument && !m.Enlarged && m.Selected() != "" && m.Error == "" {
+			switch k {
+			case Toggle:
+				return m.openTicket(order.Buy)
+			case ActionY:
+				return m.openTicket(order.Sell)
+			case Prev:
+				m.Line = !m.Line
+				return None
+			}
+		}
 		if k == Refresh {
 			m.Clear()
 			m.Page = Holdings

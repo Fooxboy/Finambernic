@@ -41,10 +41,10 @@ func TestAccountCards(t *testing.T) {
 	}
 	cards := l.cards([]string{b, a, "unlisted-XYZ1"})
 	if cards[0].Alias != "Тест Б" || cards[0].Kind != "ИИС" || cards[1].Alias != "Тест А" || cards[1].Kind != "Брокерский" {
-		t.Fatal("account labels depended on account order or masked digits")
+		t.Fatal("account labels depended on account order or last digits")
 	}
-	if cards[0].Masked != "КлФ-•••• 1234" || cards[2].Alias != "Счёт 3" || cards[2].Kind != "" || cards[2].Masked != "•••• XYZ1" {
-		t.Fatal("wrong mask or default label")
+	if cards[0].Number != "КлФ-"+b || cards[1].Number != "КлФ-"+a || cards[2].Alias != "" || cards[2].Kind != "" || cards[2].Number != "unlisted-XYZ1" {
+		t.Fatal("account numbers must be complete and missing aliases must stay empty")
 	}
 	for _, invalid := range []string{"{", "[]", strings.Repeat(" ", 65536) + "{}"} {
 		if err := os.WriteFile(names, []byte(invalid), 0600); err != nil {

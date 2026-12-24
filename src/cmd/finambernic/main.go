@@ -18,6 +18,7 @@ import (
 	"github.com/Fooxboy/Finambernic/src/internal/domain"
 	"github.com/Fooxboy/Finambernic/src/internal/keyfile"
 	"github.com/Fooxboy/Finambernic/src/internal/platform/window"
+	"github.com/Fooxboy/Finambernic/src/internal/resume"
 	"github.com/Fooxboy/Finambernic/src/internal/run"
 	"github.com/Fooxboy/Finambernic/src/internal/ui"
 	"google.golang.org/grpc/codes"
@@ -53,16 +54,23 @@ func start(path string) error {
 		_, err := os.Stat(path)
 		interactive = errors.Is(err, os.ErrNotExist)
 	}
-	t := &terminal{file: path, renderer: renderer, dirty: true, model: app.Model{Interactive: interactive}}
+	t := &terminal{file: path, journal: journalFor(path), renderer: renderer, dirty: true, model: app.Model{Interactive: interactive}}
 	defer t.logout()
+	if interactive && resume.Supported() {
+		t.memory = loginMemory{load: resume.Load, save: resume.Save, forget: resume.Forget}
+		t.model.CanResume = true
+		t.restore()
+	}
 	return window.Run(t.frame)
 }
 
 type connection struct {
 	client       *finam.Client
+	broker       trader
 	session      domain.Session // Login snapshot for account ordering. Check current rights via the client.
 	labels       labels
 	labelsFailed bool
+	remember     func() error
 	err          error
 }
 
@@ -79,6 +87,11 @@ type terminal struct {
 	dirty       bool
 	nextFrame   time.Time
 	phone       phoneSession
+	pending     orderLoad
+	operation   bookOperation
+	nextBook    time.Time
+	journal     journal
+	memory      loginMemory
 	auth        func(context.Context, string) connection
 }
 
@@ -87,7 +100,10 @@ func login(ctx context.Context, file string) connection {
 	if err != nil {
 		return connection{err: errKeyFile}
 	}
-	r := authenticate(ctx, secret)
+	return authenticate(ctx, secret).withLabels(file)
+}
+
+func (r connection) withLabels(file string) connection {
 	if r.err == nil {
 		names, err := readLabels(file)
 		r.labels, r.labelsFailed = names, err != nil
@@ -108,7 +124,7 @@ func authenticate(ctx context.Context, secret string) connection {
 		c.Close()
 		return connection{err: err}
 	}
-	return connection{client: c, session: session}
+	return connection{client: c, broker: c, session: session}
 }
 
 var errKeyFile = errors.New("key file not readable")
@@ -119,6 +135,7 @@ func (t *terminal) begin(secret string) {
 	ch := make(chan connection)
 	t.cancel, t.connect = cancel, ch
 	file, interactive, auth := t.file, t.model.Interactive, t.auth
+	save := t.memory.save
 	go func() {
 		var result connection
 		switch {
@@ -128,6 +145,14 @@ func (t *terminal) begin(secret string) {
 			result = auth(ctx, secret)
 		default:
 			result = authenticate(ctx, secret)
+		}
+		if interactive {
+			result = result.withLabels(file)
+		}
+		if interactive && result.err == nil && save != nil {
+			// Retain the same string as the client, never a copy in the UI.
+			// Only the explicit "close and remember" action writes the key.
+			result.remember = func() error { return save(secret) }
 		}
 		select {
 		case ch <- result:
@@ -145,6 +170,8 @@ func (t *terminal) logout() {
 }
 
 func (t *terminal) closeSession() {
+	t.stopBook()
+	t.stopOrder()
 	t.stopPairing()
 	t.stopPreviews()
 	if t.feed != nil {
@@ -185,8 +212,10 @@ func (t *terminal) connected(r connection) {
 		return
 	}
 	m.Keyboard.Clear()
+	m.Restoring = false
 	m.Error = ""
 	t.current = r
+	m.ViewOnly = r.session.ReadOnly
 	m.LabelsFailed = r.labelsFailed
 	m.Accounts = r.labels.cards(r.session.AccountIDs)
 	// Only a key loaded from a file uses the separate confirmation screen.
@@ -202,15 +231,36 @@ func (t *terminal) frame(keys []window.Key) (*image.RGBA, bool) {
 	now := time.Now()
 	for _, key := range keys {
 		t.dirty = true
-		switch t.model.Handle(key) {
+		if key == app.CancelHold && t.model.Book.Writing() && t.operation.cancel != nil {
+			t.operation.cancel()
+		}
+		switch t.model.HandleAt(key, now) {
 		case app.Quit:
 			return nil, true
+		case app.SaveAndQuit:
+			if t.current.remember != nil && t.current.remember() == nil {
+				return nil, true
+			}
+			t.model.ExitError = "Не удалось сохранить вход. Приложение остаётся открытым."
+		case app.RestoreLogin:
+			t.restore()
+		case app.ForgetLogin:
+			if t.memory.forget == nil || t.memory.forget() != nil {
+				t.model.ExitError = "Ключ не удалён. Перезагрузите консоль."
+				break
+			}
+			t.closeSession()
+			t.model.ResetLogin()
 		case app.Login:
 			t.begin(t.model.Keyboard.Secret())
 		case app.StartPairing:
 			t.startPairing(now)
 		case app.ApprovePairing:
 			t.approvePhone()
+		case app.FetchOrder:
+			t.loadOrder()
+		case app.FetchBook:
+			t.fetchBook()
 		case app.Logout:
 			t.closeSession()
 		case app.ConfirmSession, app.UpdateAccounts:
@@ -241,7 +291,9 @@ func (t *terminal) frame(keys []window.Key) (*image.RGBA, bool) {
 	if t.feed != nil && t.feed.Poll(&t.model, now) {
 		t.dirty = true
 	}
-	animating := t.model.Busy
+	t.pollOrder(now)
+	t.pollBook(now)
+	animating := t.model.Busy || t.model.Ticket.Loading() || t.model.Book.Loading
 	if t.model.Page == app.Accounts {
 		for _, card := range t.model.Accounts {
 			animating = animating || card.Loading

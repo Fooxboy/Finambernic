@@ -17,15 +17,68 @@ type Pairing struct {
 	Seconds           int
 }
 
-func (m *Model) resetLogin() {
+// ResetLogin clears the current session while preserving device capabilities.
+func (m *Model) ResetLogin() {
 	m.Keyboard.Clear()
-	*m = Model{Interactive: m.Interactive}
+	*m = Model{Interactive: m.Interactive, CanResume: m.CanResume}
+}
+
+func (m *Model) exitInput(k Key) Effect {
+	withSave := m.CanResume && m.Page == Accounts
+	last := 1
+	if withSave {
+		last = 2
+	}
+	switch k {
+	case Left, Right, Up, Down:
+		if !withSave && (k == Up || k == Down) {
+			return None
+		}
+		if k == Left || k == Up {
+			m.ExitChoice = max(0, m.ExitChoice-1)
+		} else {
+			m.ExitChoice = min(last, m.ExitChoice+1)
+		}
+		m.ExitError = ""
+	case Back, Accept:
+		if k == Accept && m.ExitChoice > 0 {
+			if withSave && m.ExitChoice == 1 {
+				return SaveAndQuit
+			}
+			if m.CanResume {
+				return ForgetLogin
+			}
+			m.ResetLogin()
+			return Logout
+		}
+		m.ConfirmLogout, m.ExitChoice, m.ExitError = false, 0, ""
+	}
+	return None
 }
 
 func (m *Model) loginInput(k Key) Effect {
+	if m.Restoring {
+		if m.Busy {
+			if k == Back {
+				m.Busy = false
+				m.Error = "Восстановление отменено. Вход сохранён."
+				return Logout
+			}
+			return None
+		}
+		switch k {
+		case Accept:
+			return RestoreLogin
+		case Toggle:
+			m.ConfirmLogout, m.ExitChoice, m.ExitError = true, 0, ""
+		case Back:
+			return Quit
+		}
+		return None
+	}
 	if m.Busy {
 		if k == Back {
-			m.resetLogin()
+			m.ResetLogin()
 			return Logout
 		}
 		return None
@@ -35,7 +88,7 @@ func (m *Model) loginInput(k Key) Effect {
 		action := m.Keyboard.Handle(k)
 		switch action {
 		case Logout:
-			m.resetLogin()
+			m.ResetLogin()
 		case Login:
 			m.Error = ""
 			m.Busy = true
@@ -48,7 +101,7 @@ func (m *Model) loginInput(k Key) Effect {
 	case PairPhone:
 		switch k {
 		case Back:
-			m.resetLogin()
+			m.ResetLogin()
 			m.PhoneSelected = true
 			return Logout
 		case Accept:
@@ -57,7 +110,7 @@ func (m *Model) loginInput(k Key) Effect {
 			}
 		case Toggle:
 			// Stop the listener before falling back to on-device input.
-			m.resetLogin()
+			m.ResetLogin()
 			m.Page = EnterKey
 			m.Keyboard.Reset()
 			return Logout

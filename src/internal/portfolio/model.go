@@ -73,14 +73,14 @@ func buildRow(accountID string, p domain.Position, data Instrument) Row {
 	if data.Quote.Symbol == p.Symbol {
 		row.Quote = data.Quote
 	}
-	qty := rational(p.Quantity)
+	qty := Rational(p.Quantity)
 	if qty != nil {
 		size := lotSize(row)
 		if size != nil && size.Sign() > 0 {
-			row.Lots = exactDecimal(new(big.Rat).Quo(qty, size))
+			row.Lots = ExactDecimal(new(big.Rat).Quo(qty, size))
 		}
 	}
-	if !ordinaryPrice(row.Asset) || (row.Currency != "" && row.Currency != row.Asset.QuoteCurrency) {
+	if !OrdinaryPrice(row.Asset) || (row.Currency != "" && row.Currency != row.Asset.QuoteCurrency) {
 		return row
 	}
 	row.Currency = row.Asset.QuoteCurrency
@@ -88,8 +88,8 @@ func buildRow(accountID string, p domain.Position, data Instrument) Row {
 		row.Price = row.Quote.Last
 		row.FromQuote = true
 	}
-	if price := rational(row.Price); price != nil && price.Sign() >= 0 && qty != nil {
-		row.Value = exactDecimal(new(big.Rat).Mul(qty, price))
+	if price := Rational(row.Price); price != nil && price.Sign() >= 0 && qty != nil {
+		row.Value = ExactDecimal(new(big.Rat).Mul(qty, price))
 	}
 	return row
 }
@@ -98,17 +98,17 @@ func lotSize(row Row) *big.Rat {
 	if row.Params.TradeLotSize != 0 {
 		return new(big.Rat).SetInt64(row.Params.TradeLotSize)
 	}
-	return rational(row.Asset.LotSize)
+	return Rational(row.Asset.LotSize)
 }
 
-// A quote in points or percent of par cannot be valued as money per share.
-func ordinaryPrice(a domain.Asset) bool {
+// OrdinaryPrice identifies shares and funds quoted in money per unit.
+func OrdinaryPrice(a domain.Asset) bool {
 	if a.Future != nil || a.Option != nil || a.Bond != nil || a.QuoteCurrency == "" {
 		return false
 	}
 	switch strings.ToUpper(strings.TrimSpace(a.Type)) {
 	case "EQUITIES", "FUNDS", "ETF", "STOCK", "SHARE", "EQUITY", "АКЦИЯ", "АКЦИИ":
-		cost := rational(&a.PriceCost)
+		cost := Rational(&a.PriceCost)
 		if cost == nil {
 			return false
 		}

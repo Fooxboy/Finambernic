@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"image"
 	"runtime"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -71,7 +72,7 @@ const (
 var virtualKeys = map[uintptr]Key{
 	0x26: Up, 0x28: Down, 0x25: Left, 0x27: Right,
 	0x0d: Accept, 0x1b: Back, 0x08: Back, 0x70: Help,
-	'X': Toggle, 'Q': Prev, 'E': Next, 'R': Refresh,
+	'X': Toggle, 'Y': ActionY, 'Q': Prev, 'E': Next, 'R': Refresh, 'O': OrdersKey,
 }
 
 type desktop struct {
@@ -90,6 +91,20 @@ func (d *desktop) proc(hwnd, msg, wp, lp uintptr) uintptr {
 			d.keys = append(d.keys, key)
 		}
 		return 0
+	case 0x0101, 0x0105: // WM_KEYUP, WM_SYSKEYUP (Alt pressed after Enter)
+		if virtualKeys[wp] == Accept {
+			d.keys = append(d.keys, ReleaseAccept)
+			return 0
+		}
+	case 0x0008, 0x0211, 0x0231: // WM_KILLFOCUS, WM_ENTERMENULOOP, WM_ENTERSIZEMOVE
+		d.keys = append(d.keys, CancelHold)
+		return 0
+	case 0x0218: // WM_POWERBROADCAST
+		switch wp {
+		case 4, 6, 7, 18: // suspend, resume critical, resume, resume automatic
+			d.keys = append(d.keys, CancelHold)
+			return 1
+		}
 	case 0x000f: // WM_PAINT
 		d.paint(hwnd)
 		return 0
@@ -199,6 +214,7 @@ func Run(frame func([]Key) (*image.RGBA, bool)) error {
 	defer user32.NewProc("KillTimer").Call(hwnd, 1)
 	user32.NewProc("ShowWindow").Call(hwnd, 1)
 	var msg message
+	var clock frameClock
 	for {
 		r, _, err := getMessage.Call(uintptr(unsafe.Pointer(&msg)), 0, 0, 0)
 		switch int32(r) {
@@ -211,7 +227,7 @@ func Run(frame func([]Key) (*image.RGBA, bool)) error {
 			dispatchMessage.Call(uintptr(unsafe.Pointer(&msg)))
 			continue
 		}
-		img, stop := frame(d.keys)
+		img, stop := frame(clock.check(d.keys, time.Now()))
 		d.keys = d.keys[:0]
 		if stop {
 			return nil

@@ -1,4 +1,4 @@
-// Package finam wraps the read-only subset of the official Finam Trade gRPC API.
+// Package finam wraps a restricted subset of the official Finam Trade gRPC API.
 package finam
 
 import (
@@ -14,6 +14,7 @@ import (
 	"github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1/assets"
 	"github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1/auth"
 	"github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1/marketdata"
+	"github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1/orders"
 	"github.com/Fooxboy/Finambernic/src/internal/domain"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -40,6 +41,7 @@ type Client struct {
 	accounts accounts.AccountsServiceClient
 	market   marketdata.MarketDataServiceClient
 	assets   assets.AssetsServiceClient
+	orders   orders.OrdersServiceClient
 
 	// Only one caller refreshes credentials. Others can cancel while waiting.
 	gate   chan struct{}
@@ -55,6 +57,7 @@ type access struct {
 func connect() (*grpc.ClientConn, error) {
 	return grpc.NewClient(endpoint,
 		grpc.WithTransportCredentials(credentials.NewTLS(&tls.Config{MinVersion: tls.VersionTLS12})),
+		grpc.WithDisableRetry(),
 		grpc.WithUnaryInterceptor(readOnlyUnary),
 		grpc.WithStreamInterceptor(readOnlyStream))
 }
@@ -64,13 +67,19 @@ func readOnlyUnary(ctx context.Context, method string, req, reply any, cc *grpc.
 	switch method {
 	case auth.AuthService_Auth_FullMethodName, auth.AuthService_TokenDetails_FullMethodName,
 		accounts.AccountsService_GetAccount_FullMethodName,
+		orders.OrdersService_GetOrders_FullMethodName, orders.OrdersService_GetOrder_FullMethodName,
 		assets.AssetsService_Clock_FullMethodName, assets.AssetsService_GetAsset_FullMethodName,
-		assets.AssetsService_GetAssetParams_FullMethodName,
+		assets.AssetsService_GetAssetParams_FullMethodName, assets.AssetsService_Schedule_FullMethodName,
 		marketdata.MarketDataService_LastQuote_FullMethodName, marketdata.MarketDataService_Bars_FullMethodName:
 		return invoke(ctx, method, req, reply, cc, opts...)
-	default:
-		return status.Error(codes.PermissionDenied, "RPC disabled locally")
+	case orders.OrdersService_PlaceOrder_FullMethodName, orders.OrdersService_CancelOrder_FullMethodName:
+		// Only the specific RPC and request authorized for this write can pass.
+		grant, ok := ctx.Value(tradeGrantKey{}).(tradeGrant)
+		if ok && grant.method == method && grant.request == req {
+			return invoke(ctx, method, req, reply, cc, append(opts, grpc.MaxRetryRPCBufferSize(0))...)
+		}
 	}
+	return status.Error(codes.PermissionDenied, "RPC disabled locally")
 }
 
 func readOnlyStream(ctx context.Context, desc *grpc.StreamDesc, cc *grpc.ClientConn, method string, open grpc.Streamer, opts ...grpc.CallOption) (grpc.ClientStream, error) {
@@ -141,6 +150,7 @@ func newClient(conn *grpc.ClientConn, secret string) *Client {
 		accounts: accounts.NewAccountsServiceClient(conn),
 		market:   marketdata.NewMarketDataServiceClient(conn),
 		assets:   assets.NewAssetsServiceClient(conn),
+		orders:   orders.NewOrdersServiceClient(conn),
 		gate:     make(chan struct{}, 1),
 		secret:   secret,
 	}
@@ -228,7 +238,7 @@ const (
 )
 
 // CheckTradeAccess can be used before opening an order form. It never submits
-// an order. A future order RPC must also use authorize with tradeRequest so
+// an order. Writes also use authorize with tradeRequest so
 // that permissions are checked against the exact token sent to the broker.
 func (c *Client) CheckTradeAccess(ctx context.Context, accountID string) error {
 	_, err := c.accessFor(ctx, accountID, tradeRequest)

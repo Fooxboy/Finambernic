@@ -29,8 +29,8 @@ func TestConnections(t *testing.T) {
 		t.Fatal("confirmation should reuse the existing session")
 	}
 	term.showAccounts()
-	if term.model.Page != app.Accounts || len(term.model.Accounts) != 2 || strings.Contains(term.model.Accounts[0].Masked, "private") || strings.Contains(term.model.Accounts[1].Masked, "1") {
-		t.Fatal("account IDs not masked")
+	if term.model.Page != app.Accounts || len(term.model.Accounts) != 2 || term.model.Accounts[0].Number != "private-id-1234" || term.model.Accounts[1].Number != "КлФ-1" {
+		t.Fatal("incorrect account number")
 	}
 	r, err := ui.New(desktop)
 	if err != nil {
@@ -85,6 +85,7 @@ func TestLiveViews(t *testing.T) {
 		t.Fatal(err)
 	}
 	term := terminal{renderer: r}
+	conn.broker = readOnlyTestBroker{conn.client}
 	term.connected(conn)
 	defer term.logout()
 	m := &term.model
@@ -186,7 +187,7 @@ func TestLiveViews(t *testing.T) {
 					t.Errorf("%s history unavailable", period)
 				}
 			}
-			term.frame([]app.Key{app.Toggle, app.Accept})
+			term.frame([]app.Key{app.Prev, app.Accept})
 			term.frame([]app.Key{app.Back, app.Back})
 		}
 		term.frame([]app.Key{app.Next})

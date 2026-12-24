@@ -1,0 +1,429 @@
+package ui
+
+import (
+	"image/color"
+	"strconv"
+	"strings"
+
+	"github.com/Fooxboy/Finambernic/src/internal/app"
+	"github.com/Fooxboy/Finambernic/src/internal/domain"
+	"github.com/Fooxboy/Finambernic/src/internal/order"
+	"github.com/Fooxboy/Finambernic/src/internal/portfolio"
+)
+
+// Keep the full tick precision on the ticket, including sub-kopeck quotes.
+func orderAmount(value *domain.Decimal, currency string) string {
+	s := portfolio.Format(value, 2, 9, false)
+	if s == "—" || currency == "" {
+		return s
+	}
+	if currency == "RUB" {
+		currency = "₽"
+	}
+	return s + " " + currency
+}
+
+func orderCount(n int64, unit string) string {
+	d := domain.Decimal(strconv.FormatInt(n, 10))
+	return portfolio.Format(&d, 0, 0, false) + " " + unit
+}
+
+func orderLots(n int64) string {
+	unit := "лотов"
+	if n%100 < 11 || n%100 > 14 {
+		switch n % 10 {
+		case 1:
+			unit = "лот"
+		case 2, 3, 4:
+			unit = "лота"
+		}
+	}
+	return orderCount(n, unit)
+}
+
+func orderType(k order.Kind) string {
+	switch k {
+	case order.Limit:
+		return "Лимитная"
+	case order.Market:
+		return "Рыночная"
+	case order.Stop:
+		return "Стоп"
+	case order.StopLimit:
+		return "Стоп-лимит"
+	case order.MultiLeg:
+		return "Стратегия"
+	case order.Protection:
+		return "Защита"
+	}
+	return "—"
+}
+
+func orderTrigger(c order.Condition) string {
+	switch c {
+	case order.LastUp:
+		return "↑ Снизу"
+	case order.LastDown:
+		return "↓ Сверху"
+	}
+	return "—"
+}
+
+func orderSide(s order.Side) (name, arrow string, accent, bg color.RGBA) {
+	switch s {
+	case order.Buy:
+		return "Покупка", "↑", chartUp, rgb(0x102a25)
+	case order.Sell:
+		return "Продажа", "↓", chartDown, rgb(0x341e25)
+	}
+	return "Заявка", "·", ink, surface
+}
+
+func (p *Renderer) orderTicket(m *app.Model) {
+	t := &m.Ticket
+	back, accept := p.key("Esc", "B"), p.key("Enter", "A")
+	accent := p.orderHeader(m)
+	switch t.Stage {
+	case app.LoadingOrder, app.CheckingOrder:
+		msg := "Готовим форму заявки"
+		if t.Stage == app.CheckingOrder {
+			msg = "Проверяем условия"
+		}
+		p.text(24, 218, -28, ink, msg)
+		p.progress(24, 246, 592, m.Spinner)
+		p.text(24, 289, 18, muted, "Уточняем права ключа и данные по инструменту…")
+		p.footer(back, "Назад")
+		return
+	case app.OrderBlocked:
+		p.text(24, 194, -28, ink, "Заявка недоступна")
+		p.orderHint(239, 20, chartDown, t.Message)
+		p.text(24, 370, 17, muted, "Можно повторить проверку или вернуться к графику.")
+		p.footer("X", "Повторить", back, "Назад")
+		return
+	}
+	e, err := t.Preview()
+	switch t.Stage {
+	case app.ReviewOrder:
+		p.orderReview(m, e, accent)
+		return
+	case app.EditDigits:
+		p.orderDigits(t, e)
+		p.footer("← →", "Разряд", "↑ ↓", "Цифра", accept, "Применить", back, "Отмена")
+	default:
+		p.orderFields(t, e)
+		move, action := "Шаг", "Цифры"
+		if t.CheckCondition {
+			move, action = "Выбор", "Сменить"
+		}
+		p.footer("↑ ↓", "Поле", "← →", move, accept, action, "X", "Проверить", back, "Назад")
+	}
+
+	label, note := "Сумма по лимиту", "Лимит покупки задаёт максимальную цену за штуку."
+	if t.Draft.Side == order.Sell {
+		note = "Лимит продажи задаёт минимальную цену за штуку."
+	}
+	total := orderAmount(&e.Total, t.Row.Asset.QuoteCurrency)
+	switch t.Draft.Kind {
+	case order.Market:
+		label, note = "Оценка по рынку", "Цена исполнения может отличаться от текущей котировки."
+		total = "≈ " + total
+	case order.Stop:
+		label, note = "По цене стопа", "При срабатывании будет выставлена рыночная заявка."
+		total = "≈ " + total
+	case order.StopLimit:
+		note = "После активации лимитная заявка может не исполниться."
+	}
+	if err != nil {
+		total, accent = "—", muted
+	}
+	p.round(16, 317, 608, 62, 10, surface)
+	p.text(33, 343, -18, ink, label)
+	p.text(33, 365, 15, muted, "На день · без комиссии")
+	p.number(605, 358, -28, 382, true, accent, total)
+	c := muted
+	switch {
+	case t.Message != "":
+		note, c = t.Message, chartDown
+	case err != nil:
+		note, c = err.Error(), chartDown
+	default:
+		if warning := t.Warning(); warning != "" {
+			note, c = warning, gold
+		}
+	}
+	p.orderHint(403, 16, c, note)
+	// A fresh local check does not imply a fresh quote at the exchange.
+	q := t.Row.Quote
+	stamp := q.Timestamp
+	if t.Draft.Kind == order.Market {
+		if t.Draft.Side == order.Buy && !q.AskTime.IsZero() {
+			stamp = q.AskTime
+		}
+		if t.Draft.Side == order.Sell && !q.BidTime.IsZero() {
+			stamp = q.BidTime
+		}
+	}
+	if p.width(16, note) <= 592 {
+		if !stamp.IsZero() {
+			p.text(24, 425, 15, muted, "Котировка "+stamp.In(chartMSK).Format("02.01 15:04:05 МСК"))
+		}
+		if t.Cash != nil && t.Draft.Side == order.Buy {
+			p.number(616, 425, 15, 320, true, muted, "Свои средства "+orderAmount(t.Cash, t.Row.Asset.QuoteCurrency))
+		}
+	}
+}
+
+// Wrap a local validation message before resorting to truncation.
+func (p *Renderer) orderHint(y, size int, c color.RGBA, message string) {
+	words := strings.Fields(message)
+	for i := 1; i < len(words); i++ {
+		if p.width(size, strings.Join(words[:i+1], " ")) > 592 {
+			p.label(24, y, size, 592, c, strings.Join(words[:i], " "))
+			p.label(24, y+size+5, size, 592, c, strings.Join(words[i:], " "))
+			return
+		}
+	}
+	p.label(24, y, size, 592, c, message)
+}
+
+func (p *Renderer) orderHeader(m *app.Model) color.RGBA {
+	t := &m.Ticket
+	heading, arrow, accent, bg := orderSide(t.Draft.Side)
+	p.box(0, 0, 640, 111, bg)
+	p.round(20, 13, 27, 27, 7, accent)
+	p.text(33-p.width(-20, arrow)/2, 33, -20, bg, arrow)
+	p.text(56, 35, -24, accent, heading)
+	symbol := strings.Replace(t.Draft.Symbol, "@", " · ", 1)
+	p.number(186, 34, -20, 187, false, ink, symbol)
+	p.orderAccount(m)
+	p.box(20, 50, 600, 1, edge)
+	q := t.Row.Quote
+	currency := priceUnit(t.Row, t.Row.Asset.QuoteCurrency)
+	quote := func(v *domain.Decimal) string {
+		if v == nil || v.IsZero() {
+			return "—"
+		}
+		return orderAmount(v, currency)
+	}
+	for i, col := range []struct {
+		name, value string
+		color       color.RGBA
+	}{
+		{"Последняя", quote(q.Last), ink},
+		{"Спрос", quote(q.Bid), chartUp},
+		{"Предложение", quote(q.Ask), chartDown},
+		{"Позиция", volume(t.Row), ink},
+	} {
+		x := 21 + i*153
+		p.text(x, 72, 15, muted, col.name)
+		p.number(x, 97, -19, 144, false, col.color, col.value)
+	}
+	return accent
+}
+
+func (p *Renderer) orderAccount(m *app.Model) {
+	if m.Account < 0 || m.Account >= len(m.Accounts) {
+		return
+	}
+	name, number := accountLabels(m.Accounts[m.Account])
+	if number == "" {
+		p.number(620, 33, -17, 240, true, ink, name)
+	} else {
+		p.label(max(380, 620-p.width(-16, name)), 21, -16, 240, ink, name)
+		p.number(620, 41, 15, 240, true, muted, number)
+	}
+}
+
+func (p *Renderer) orderFields(t *app.Ticket, e order.Estimate) {
+	d := t.Draft
+	for i, kind := range []order.Kind{order.Limit, order.Market, order.Stop, order.StopLimit} {
+		x, bg, fg := 60+i*131, surface, muted
+		if d.Kind == kind {
+			bg, fg = gold, base
+		}
+		name := orderType(kind)
+		p.round(x, 121, 125, 36, 8, bg)
+		p.text(x+(125-p.width(-17, name))/2, 145, -17, fg, name)
+	}
+	for i, key := range []string{p.key("Q", "L1"), p.key("E", "R1")} {
+		x := 17 + i*570
+		p.round(x, 125, 36, 27, 6, edge)
+		p.text(x+(36-p.width(-15, key))/2, 144, -15, gold, key)
+	}
+	y, h, gap := 169, 65, 9
+	if d.Kind.HasStop() {
+		y, h, gap = 164, 45, 5
+		if d.Kind.HasLimit() {
+			h, gap = 34, 3
+		}
+	}
+	field := func(title, caption, value string, focused bool) {
+		p.selection(y, h, focused)
+		fg := ink
+		cy := y + h/2 + 7
+		x, size := 319, -23
+		if h < 60 {
+			x, size = 365, -19
+		}
+		if focused {
+			fg = gold
+			left, right := "−", "+"
+			if t.CheckCondition {
+				left, right = "←", "→"
+			}
+			p.text(x, cy, -20, gold, left)
+			p.text(586, cy, -20, gold, right)
+		}
+		if h < 60 {
+			p.text(33, cy-1, -17, fg, title)
+			p.number(350, cy-1, 15, 145, true, muted, caption)
+		} else {
+			p.text(33, y+27, -18, fg, title)
+			p.number(33, y+49, 16, 269, false, muted, caption)
+		}
+		w := min(575-x-23, p.width(size, strings.Replace(value, "₽", "Р", 1)))
+		p.number((x+23+575-w)/2, cy, size, w, false, ink, value)
+		y += h + gap
+	}
+	size := orderCount(t.Row.Params.TradeLotSize, "шт.") + " в лоте"
+	if e.Units > 0 {
+		if d.Kind.HasStop() {
+			size = orderCount(e.Units, "шт.")
+		} else {
+			size = orderCount(e.Units, "шт.") + "  ·  " + size
+		}
+	}
+	field("Количество", size, orderLots(d.Lots), !t.CheckPrice && !t.CheckStop && !t.CheckCondition)
+	currency := t.Row.Asset.QuoteCurrency
+	if d.Kind.HasStop() {
+		step, _ := order.Step(t.Row, d.StopPrice)
+		field("Условие", "Последняя цена", orderTrigger(d.Condition), t.CheckCondition)
+		field("Цена активации", "Шаг "+orderAmount(&step, currency), orderAmount(&d.StopPrice, currency), t.CheckStop)
+	}
+	if d.Kind.HasLimit() {
+		step, _ := order.Step(t.Row, d.LimitPrice)
+		field("Лимит за штуку", "Шаг "+orderAmount(&step, currency), orderAmount(&d.LimitPrice, currency), t.CheckPrice)
+	} else if d.Kind == order.Market {
+		side := "Лучшее предложение"
+		if d.Side == order.Sell {
+			side = "Лучший спрос"
+		}
+		field("Ориентир за штуку", side, orderAmount(&e.Price, currency), false)
+	}
+}
+
+func (p *Renderer) orderDigits(t *app.Ticket, e order.Estimate) {
+	p.round(16, 125, 608, 182, 10, surface)
+	title := "Количество лотов"
+	caption := orderCount(t.Row.Params.TradeLotSize, "шт.") + " в лоте"
+	if t.CheckPrice || t.CheckStop {
+		title = "Лимит за штуку"
+		if t.CheckStop {
+			title = "Цена активации"
+		}
+		step := t.Step()
+		caption = "Шаг " + orderAmount(&step, t.Row.Asset.QuoteCurrency)
+	}
+	p.text(32, 159, -21, ink, title)
+	p.number(605, 158, 17, 290, true, muted, caption)
+	text, cursor := t.Digits.Text()
+	width := min(42, 572/len(text))
+	x := (640 - len(text)*width) / 2
+	leading := true
+	for i, digit := range text {
+		fg, bg := ink, edge
+		if digit != '0' || i+1 == len(text) || text[i+1] == ',' {
+			leading = false
+		}
+		if leading {
+			fg = muted
+		}
+		if i == cursor {
+			fg, bg = base, gold
+		}
+		if digit != ',' {
+			p.round(x+1, 182, width-3, 54, 6, bg)
+		}
+		p.text(x+(width-p.width(-27, string(digit)))/2, 219, -27, fg, string(digit))
+		x += width
+	}
+	p.text(33, 278, 16, muted, p.key("Q / E", "L1 / R1")+"  ·  На три разряда")
+	if e.Units > 0 {
+		p.number(605, 278, -18, 295, true, ink, orderCount(e.Units, "шт."))
+	}
+}
+
+func (p *Renderer) orderReview(m *app.Model, e order.Estimate, accent color.RGBA) {
+	t := &m.Ticket
+	d, currency := t.Draft, t.Row.Asset.QuoteCurrency
+	p.text(21, 140, -20, gold, "Подтвердите заявку")
+	if !t.CheckedAt.IsZero() {
+		p.right(618, 140, 16, muted, "Проверка "+t.CheckedAt.In(chartMSK).Format("15:04:05 МСК"))
+	}
+	amount := orderAmount(&e.Total, currency)
+	pairs := [][2]string{
+		{"Тип и срок", orderType(d.Kind) + "  ·  До конца дня"},
+		{"Количество", orderLots(d.Lots) + "  ·  " + orderCount(e.Units, "шт.")},
+	}
+	if d.Kind.HasStop() {
+		pairs = append(pairs, [2]string{"Активация", orderTrigger(d.Condition) + "  ·  " + orderAmount(&d.StopPrice, currency)})
+	}
+	note := "Сверьте счёт и параметры. Комиссия неизвестна."
+	if d.Kind.HasLimit() {
+		title := "Максимум за штуку"
+		if d.Side == order.Sell {
+			title = "Минимум за штуку"
+		}
+		pairs = append(pairs, [2]string{title, orderAmount(&d.LimitPrice, currency)})
+		if d.Kind.HasStop() {
+			note = "После активации лимитная заявка может не исполниться."
+		}
+	} else {
+		if d.Kind == order.Market {
+			pairs = append(pairs, [2]string{"Ориентир за штуку", orderAmount(&e.Price, currency)})
+		} else {
+			pairs = append(pairs, [2]string{"После активации", "По рынку"})
+		}
+		amount = "≈ " + amount
+		note = "Цена исполнения может отличаться. Возможен заём."
+	}
+	pairs = append(pairs, [2]string{"Сумма без комиссии", amount})
+	p.round(16, 151, 608, 159, 10, surface)
+	h := 159 / len(pairs)
+	for i, pair := range pairs {
+		y := 151 + i*h
+		if i > 0 {
+			p.box(33, y, 572, 1, edge)
+		}
+		fg := ink
+		if i == len(pairs)-1 {
+			fg = accent
+		}
+		p.text(33, y+h/2+7, 17, muted, pair[0])
+		p.number(605, y+h/2+7, -18, 369, true, fg, pair[1])
+	}
+	if t.Message != "" {
+		note = t.Message
+	} else if warning := t.Warning(); warning != "" && d.Kind.HasLimit() {
+		note = warning
+	}
+	p.orderHint(334, 16, gold, note)
+	p.orderConfirm(m.Hold, "Править", "Отправить", accent)
+}
+
+// The controller alone advances the hold. Rendering a frame never sends a command.
+func (p *Renderer) orderConfirm(hold app.Hold, back, action string, accent color.RGBA) {
+	p.button(16, 368, 236, back, !hold.Armed)
+	accept := p.key("Enter", "A")
+	if !hold.Armed {
+		p.button(264, 368, 360, action+"  ·  "+accept+" 1 с", false)
+		p.footer("← →", "Выбор", accept, back, p.key("Esc", "B"), "Назад")
+		return
+	}
+	p.button(264, 368, 360, action, true)
+	p.round(268, 422, 352, 7, 3, edge)
+	if w := min(100, hold.Progress) * 352 / 100; w > 0 {
+		p.round(268, 422, w, 7, min(3, w/2), accent)
+	}
+	p.footer("← →", "Выбор", accept, "Удерживать 1 с", p.key("Esc", "B"), "Назад")
+}

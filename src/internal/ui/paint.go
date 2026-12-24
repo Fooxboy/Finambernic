@@ -163,7 +163,7 @@ func (p *Renderer) brand(connected bool) {
 		p.round(466, 29, 10, 10, 5, chartUp)
 		p.right(614, 39, -14, chartUp, "ВХОД ВЫПОЛНЕН")
 	} else {
-		p.right(614, 39, -14, gold, "РЕЖИМ ПРОСМОТРА")
+		p.right(614, 39, -14, gold, "FINAM TRADE")
 	}
 }
 func (p *Renderer) button(x, y, w int, s string, selected bool) {

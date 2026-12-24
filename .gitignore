@@ -5,6 +5,7 @@
 /.env.*
 finam.txt
 accounts.json
+pending-orders/
 private/
 *.secret
 *.key

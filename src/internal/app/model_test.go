@@ -62,7 +62,7 @@ func TestWelcomeAndAccountSelection(t *testing.T) {
 	m = Model{Page: Accounts}
 	press(t, &m, Next, None, Accounts)
 	press(t, &m, Accept, None, Accounts)
-	m.Accounts = []AccountCard{{Masked: "first"}, {Masked: "second"}}
+	m.Accounts = []AccountCard{{Number: "first"}, {Number: "second"}}
 	press(t, &m, Refresh, UpdateAccounts, Accounts)
 	for _, pair := range [][2]Key{{Prev, Next}, {Left, Right}, {Up, Down}} {
 		press(t, &m, pair[0], None, Accounts)
@@ -97,18 +97,18 @@ func TestLogoutRequiresExplicitSelection(t *testing.T) {
 	for _, page := range []Page{Accounts, Welcome} {
 		initial := Model{
 			Page: page, ConfirmFull: page == Welcome, Account: 1,
-			Accounts: []AccountCard{{Masked: "first"}, {Masked: "second"}},
+			Accounts: []AccountCard{{Number: "first"}, {Number: "second"}},
 		}
 		m := initial
 		for _, cancel := range [][]Key{{Back}, {Accept}, {Right, Back}, {Right, Left, Accept}} {
 			press(t, &m, Back, None, page)
-			if !m.ConfirmLogout || m.LogoutSelected {
+			if !m.ConfirmLogout || m.ExitChoice != 0 {
 				t.Fatal("logout prompt must default to staying signed in")
 			}
 			for _, k := range []Key{Help, Up, Down, Prev, Next, Refresh, Toggle} {
 				press(t, &m, k, None, page)
 			}
-			if !m.ConfirmLogout || m.LogoutSelected || m.Help || m.Account != initial.Account {
+			if !m.ConfirmLogout || m.ExitChoice != 0 || m.Help || m.Account != initial.Account {
 				t.Fatal("logout prompt leaked input")
 			}
 			for _, k := range cancel {
@@ -157,7 +157,7 @@ func TestHoldingSelectionPagingAndChart(t *testing.T) {
 			t.Fatalf("expected period %s", step.period)
 		}
 	}
-	press(t, &m, Toggle, None, Instrument)
+	press(t, &m, Prev, None, Instrument)
 	press(t, &m, Accept, None, Instrument)
 	if !m.Line || !m.Enlarged {
 		t.Fatal("chart controls did not toggle")
@@ -241,7 +241,7 @@ func TestAccountBoundStateCleared(t *testing.T) {
 		{Instrument, Refresh, OpenAccount, Holdings},
 	} {
 		m := Model{
-			Page: tc.page, Account: 1, Accounts: []AccountCard{{Masked: "first"}, {Masked: "second"}},
+			Page: tc.page, Account: 1, Accounts: []AccountCard{{Number: "first"}, {Number: "second"}},
 			Portfolio: samplePortfolio("a", "b", "c", "d", "e"), Updated: time.Now(),
 			AccountOffline: true, QuotesOffline: true, Error: "test",
 			Index: 4, Offset: 1, CashIndex: 1, Period: 1, Enlarged: true, Total: true, Line: true,
@@ -249,7 +249,7 @@ func TestAccountBoundStateCleared(t *testing.T) {
 		}
 		press(t, &m, tc.key, tc.effect, tc.target)
 		want := Model{
-			Page: tc.target, Account: 1, Accounts: []AccountCard{{Masked: "first"}, {Masked: "second"}},
+			Page: tc.target, Account: 1, Accounts: []AccountCard{{Number: "first"}, {Number: "second"}},
 			Busy: tc.effect == OpenAccount, History: make(map[Series]History),
 		}
 		if !reflect.DeepEqual(m, want) {

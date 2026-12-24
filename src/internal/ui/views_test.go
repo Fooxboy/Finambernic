@@ -31,6 +31,22 @@ func TestAccountAmount(t *testing.T) {
 	}
 }
 
+func TestAccountLabels(t *testing.T) {
+	for _, tt := range []struct {
+		alias, number, name, extra string
+	}{
+		{"Основной", "КлФ-1234567890", "Основной", "КлФ-1234567890"},
+		{"", "КлФ-1234567890", "КлФ-1234567890", ""},
+		{"   ", "DEMO1234", "DEMO1234", ""},
+		{"DEMO1234", "DEMO1234", "DEMO1234", ""},
+	} {
+		name, extra := accountLabels(app.AccountCard{Alias: tt.alias, Number: tt.number})
+		if name != tt.name || extra != tt.extra {
+			t.Errorf("alias %q: got %q / %q, want %q / %q", tt.alias, name, extra, tt.name, tt.extra)
+		}
+	}
+}
+
 // UI test data is never linked into the executable.
 func TestScreens(t *testing.T) {
 	r, err := New(true)
@@ -38,8 +54,8 @@ func TestScreens(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := app.Model{Accounts: []app.AccountCard{
-		{Masked: "КлФ-•••• 9012", Alias: "Основной", Kind: "Брокерский", Equity: new(domain.Decimal("123456.78")), EquityCurrency: "RUB"},
-		{Masked: "КлФ-•••• 3456", Alias: "Накопления", Kind: "ИИС", Equity: new(domain.Decimal("37654.12")), EquityCurrency: "RUB"},
+		{Number: "КлФ-1234567890", Alias: "Основной", Kind: "Брокерский", Equity: new(domain.Decimal("123456.78")), EquityCurrency: "RUB"},
+		{Number: "КлФ-9876543210", Alias: "Накопления", Kind: "ИИС", Equity: new(domain.Decimal("37654.12")), EquityCurrency: "RUB"},
 	}}
 	render := func(name string) {
 		t.Helper()
@@ -67,6 +83,11 @@ func TestScreens(t *testing.T) {
 	m.ConfirmFull = false
 	m.Page = app.Accounts
 	render("accounts")
+	first, second := m.Accounts[0], m.Accounts[1]
+	m.Accounts[0].Alias = ""
+	m.Accounts[1].Alias, m.Accounts[1].Kind, m.Accounts[1].Number = "", "", "DEMO1234"
+	render("accounts-number")
+	m.Accounts[0], m.Accounts[1] = first, second
 	m.Handle(app.Back)
 	render("logout")
 	m.Handle(app.Right)
@@ -95,11 +116,19 @@ func TestScreens(t *testing.T) {
 		m.History[app.Series{Symbol: sym, Period: "M5"}] = app.History{Bars: bars}
 	}
 	render("portfolio")
+	r.pc = false
+	render("portfolio-console")
+	r.pc = true
 	m.AccountOffline, m.QuotesOffline = true, true
 	m.AccountRetrying, m.QuotesRetrying = true, true
 	render("reconnecting")
 	m.AccountRetrying, m.QuotesRetrying = false, false
 	render("offline")
+	m.Accounts[0].Alias = ""
+	render("portfolio-number")
+	m.Accounts[0].Alias = "Счёт с длинным названием для проверки"
+	render("portfolio-long-name")
+	m.Accounts[0] = first
 	m.AccountOffline, m.QuotesOffline = false, false
 	m.AccountPolling, m.QuotesPolling = true, true
 	render("polling")
@@ -107,7 +136,24 @@ func TestScreens(t *testing.T) {
 	m.Handle(app.Toggle)
 	render("total")
 	m.Handle(app.Accept)
+	m.Portfolio.Rows[0].Asset = domain.Asset{Symbol: "SBER@MISX", Type: "EQUITIES", QuoteCurrency: "RUB", PriceCost: "1"}
+	m.Portfolio.Rows[0].Quote = domain.Quote{Symbol: "SBER@MISX", Timestamp: m.Updated, Bid: new(domain.Decimal("310.09")), Ask: new(domain.Decimal("310.10"))}
+	m.Portfolio.Rows[0].FromQuote = true
 	render("card")
+	r, err = New(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	render("card-console")
+	m.Handle(app.Toggle)
+	m.Handle(app.Help)
+	render("order-help")
+	m.Handle(app.Back)
+	m.Handle(app.Back)
+	r, err = New(true)
+	if err != nil {
+		t.Fatal(err)
+	}
 	m.Handle(app.Accept)
 	m.Handle(app.Toggle)
 	render("line")

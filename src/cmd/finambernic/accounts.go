@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -29,9 +28,16 @@ func accountKey(id string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// Local labels are attached to a stable account ID, never to its position in
-// TokenDetails or the last few digits shown on screen.
+// The stock launcher has no key file. Keep its aliases beside the executable,
+// regardless of the launcher's working directory.
 func readLabels(keyPath string) (labels, error) {
+	if keyPath == "" {
+		exe, err := os.Executable()
+		if err != nil {
+			return nil, err
+		}
+		keyPath = exe
+	}
 	f, err := os.Open(filepath.Join(filepath.Dir(keyPath), "accounts.json"))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
@@ -56,17 +62,13 @@ func (l labels) cards(ids []string) []app.AccountCard {
 	cards := make([]app.AccountCard, len(ids))
 	for i, id := range ids {
 		item := l[accountKey(id)]
-		digits := []rune(id)
-		masked := "••••"
-		if len(digits) > 4 {
-			masked += " " + string(digits[len(digits)-4:])
-		}
+		number := id
 		if id != "" && strings.Trim(id, "0123456789") == "" {
-			masked = "КлФ-" + masked
+			number = "КлФ-" + id
 		}
 		name := strings.Join(strings.Fields(item.Name), " ")
-		if name == "" || len([]rune(name)) > 50 || strings.IndexFunc(name, unicode.IsControl) >= 0 {
-			name = fmt.Sprintf("Счёт %d", i+1)
+		if len([]rune(name)) > 50 || strings.IndexFunc(name, unicode.IsControl) >= 0 {
+			name = ""
 		}
 		kind := ""
 		switch item.Kind {
@@ -75,7 +77,7 @@ func (l labels) cards(ids []string) []app.AccountCard {
 		case "iis":
 			kind = "ИИС"
 		}
-		cards[i] = app.AccountCard{Masked: masked, Alias: name, Kind: kind}
+		cards[i] = app.AccountCard{Number: number, Alias: name, Kind: kind}
 	}
 	return cards
 }

@@ -1,0 +1,161 @@
+package ui
+
+import (
+	"image"
+	"image/png"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/Fooxboy/Finambernic/src/internal/app"
+	"github.com/Fooxboy/Finambernic/src/internal/domain"
+	"github.com/Fooxboy/Finambernic/src/internal/order"
+	"github.com/Fooxboy/Finambernic/src/internal/portfolio"
+)
+
+func tradeFrame(t *testing.T, p *Renderer, m *app.Model, name string) {
+	t.Helper()
+	im := p.Draw(m)
+	if im.Bounds() != image.Rect(0, 0, 640, 480) {
+		t.Fatal("wrong controller frame dimensions")
+	}
+	dir := os.Getenv("FINAMBERNIC_TEST_FRAMES")
+	if dir == "" {
+		return
+	}
+	if p.pc {
+		name += "-pc"
+	}
+	f, err := os.Create(filepath.Join(dir, name+".png"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := png.Encode(f, im); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestOrderAmount(t *testing.T) {
+	for _, tc := range []struct {
+		value          *domain.Decimal
+		currency, want string
+	}{
+		{nil, "RUB", "—"},
+		{new(domain.Decimal("32")), "RUB", "32,00 ₽"},
+		{new(domain.Decimal("1234.56789")), "USD", "1 234,56789 USD"},
+		{new(domain.Decimal("0.000000001")), "RUB", "0,000000001 ₽"},
+	} {
+		if got := orderAmount(tc.value, tc.currency); got != tc.want {
+			t.Errorf("amount %q, want %q", got, tc.want)
+		}
+	}
+}
+
+func TestOrderScreens(t *testing.T) {
+	const symbol = "AFLT@MISX"
+	now := time.Date(2026, 1, 1, 12, 30, 7, 0, time.UTC)
+	row := portfolio.Row{
+		Asset:    domain.Asset{Symbol: symbol, QuoteCurrency: "RUB", Type: "EQUITIES", PriceCost: "1", Decimals: 2, MinStep: 1},
+		Params:   domain.AssetParams{Symbol: symbol, AccountID: "example", IsTradable: new(true), TradeLotSize: 10},
+		Position: domain.Position{Symbol: symbol, Quantity: new(domain.Decimal("70"))},
+		Quote:    domain.Quote{Symbol: symbol, Timestamp: now, Bid: new(domain.Decimal("32.44")), Ask: new(domain.Decimal("32.45")), Last: new(domain.Decimal("32.45"))},
+		Lots:     new(domain.Decimal("7")),
+	}
+	for _, pc := range []bool{false, true} {
+		p, err := New(pc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := app.Model{Page: app.Instrument, Accounts: []app.AccountCard{{Alias: "Основной", Number: "КлФ-1234567890"}}}
+		v := &m.Ticket
+		render := func(name string) {
+			t.Helper()
+			tradeFrame(t, p, &m, "order-"+name)
+		}
+		*v = app.Ticket{Stage: app.LoadingOrder, Draft: order.Draft{Symbol: symbol, Side: order.Buy}}
+		render("loading")
+		v.SetSnapshot(row, new(domain.Decimal("25000")), now)
+		if v.Stage != app.EditOrder {
+			t.Fatal(v.Message)
+		}
+		v.Draft.Lots = 2
+		render("buy")
+		if p.img.RGBAAt(16, 190) != gold || p.img.RGBAAt(16, 271) == gold {
+			t.Fatal("expected quantity field focus")
+		}
+		v.CheckPrice = true
+		render("price")
+		if p.img.RGBAAt(16, 190) == gold || p.img.RGBAAt(16, 271) != gold {
+			t.Fatal("expected price field focus")
+		}
+		v.Digits, err = app.NewDigits(v.Draft.LimitPrice, int(row.Asset.Decimals))
+		if err != nil {
+			t.Fatal(err)
+		}
+		v.Stage = app.EditDigits
+		render("digits")
+		v.Stage = app.CheckingOrder
+		v.SetSnapshot(row, new(domain.Decimal("25000")), now)
+		if v.Stage != app.ReviewOrder {
+			t.Fatal(v.Message)
+		}
+		render("review")
+		if p.img.RGBAAt(30, 375) != gold || p.img.RGBAAt(280, 375) == gold {
+			t.Fatal("review must initially focus editing")
+		}
+		m.Hold = app.Hold{Armed: true, Progress: 52}
+		render("hold")
+		if p.img.RGBAAt(280, 375) != gold || p.img.RGBAAt(320, 425) != chartUp || p.img.RGBAAt(600, 425) != edge {
+			t.Fatal("buy confirmation does not show the hold progress")
+		}
+		m.Hold = app.Hold{}
+		v.Draft = order.Draft{Symbol: symbol, Side: order.Sell, Kind: order.Market, Lots: 3}
+		v.CheckPrice = false
+		v.Stage = app.EditOrder
+		render("sell")
+		if p.img.RGBAAt(30, 14) != chartDown {
+			t.Fatal("missing sale indicator")
+		}
+		m.Accounts[0].Alias = ""
+		render("number")
+		m.Accounts[0].Alias = "Основной"
+		v.Stage = app.ReviewOrder
+		render("market-review")
+		v.Stage, v.CheckCondition = app.EditOrder, true
+		v.Draft.Kind, v.Draft.StopPrice, v.Draft.Condition = order.Stop, "31.87", order.LastDown
+		render("stop")
+		if p.img.RGBAAt(16, 227) != gold {
+			t.Fatal("condition row not focused")
+		}
+		v.CheckCondition, v.CheckStop = false, true
+		v.Draft.Kind, v.Draft.LimitPrice = order.StopLimit, "31.76"
+		render("stop-limit")
+		if p.img.RGBAAt(16, 252) != gold {
+			t.Fatal("stop price row not focused")
+		}
+		v.Digits, err = app.NewDigits(v.Draft.StopPrice, int(row.Asset.Decimals))
+		if err != nil {
+			t.Fatal(err)
+		}
+		v.Stage = app.EditDigits
+		render("stop-digits")
+		v.CheckStop, v.Stage = false, app.ReviewOrder
+		m.Hold = app.Hold{Armed: true, Progress: 68}
+		render("stop-review")
+		m.Hold = app.Hold{}
+		v.Block("Ключ разрешает только просмотр. Для торговли нужен полный доступ.")
+		render("denied")
+		v.Stage, v.Message = app.EditDigits, ""
+		v.CheckPrice = true
+		v.Draft = order.Draft{Symbol: symbol, Side: order.Buy, Kind: order.Limit, LimitPrice: "999999999.999999999", Lots: 888888888}
+		v.Row.Asset.Decimals = 9
+		v.Digits, err = app.NewDigits(v.Draft.LimitPrice, 9)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m.Accounts[0].Alias = "Счёт с длинным названием для проверки"
+		render("wide")
+	}
+}

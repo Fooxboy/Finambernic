@@ -430,6 +430,7 @@ func (f *Feed) Poll(m *app.Model, now time.Time) bool {
 		changed = true
 		switch {
 		case u.failed:
+			m.Hold = app.Hold{}
 			m.Busy = false
 			m.Error = "Не удалось загрузить счёт"
 		case u.account != nil:
@@ -440,9 +441,12 @@ func (f *Feed) Poll(m *app.Model, now time.Time) bool {
 			m.Updated = now
 			rebuild = true
 		case u.accountDown:
+			// A later snapshot in this same batch must not resume a hold.
+			m.Hold = app.Hold{}
 			m.AccountOffline, m.AccountRetrying = true, u.retrying
 			m.AccountPolling, m.AccountReason = false, u.reason
 		case u.quoteDown:
+			m.Hold = app.Hold{}
 			m.QuotesOffline, m.QuotesRetrying = true, u.retrying
 			m.QuotesPolling, m.QuotesReason = false, u.reason
 			f.clearQuotes(m)

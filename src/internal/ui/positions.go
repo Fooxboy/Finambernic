@@ -200,7 +200,7 @@ func (p *Renderer) holdings(m *app.Model) {
 	if m.Total {
 		toggle = "За день"
 	}
-	p.footer(p.key("Enter", "A"), "График", "X", toggle, p.key("Q E", "L R"), "Деньги", p.key("Esc", "B"), "Счета", p.key("F1", "Start"), "Помощь")
+	p.footer(p.key("Enter", "A"), "График", "X", toggle, p.key("Q E", "L R"), "Деньги", p.key("O", "Select"), "Заявки", p.key("Esc", "B"), "Счета")
 }
 
 func (p *Renderer) cash(m *app.Model) {
@@ -219,7 +219,7 @@ func (p *Renderer) cash(m *app.Model) {
 		p.text(35, y+34, -20, gold, v.Currency)
 		p.number(601, y+34, -22, 405, true, ink, portfolio.Format(portfolio.CashAmount(v), 2, 9, false))
 	}
-	p.footer("↑ ↓", "Валюты", p.key("Esc", "B"), "Позиции", p.key("R", "Y"), "Обновить", p.key("F1", "Start"), "Помощь")
+	p.footer("↑ ↓", "Валюты", p.key("Esc", "B"), "Позиции", p.key("R", "Y"), "Обновить", p.key("O", "Select"), "Заявки", p.key("F1", "Start"), "Помощь")
 }
 
 func (p *Renderer) instrument(m *app.Model) {
@@ -253,7 +253,7 @@ func (p *Renderer) instrument(m *app.Model) {
 		at = "Котировка " + r.Quote.Timestamp.In(chartMSK).Format("02.01 15:04:05") + " МСК"
 	}
 	p.right(618, 122, 15, muted, at)
-	y2 := 345
+	y2 := 308
 	if m.Enlarged {
 		y2 = 429
 	}
@@ -263,7 +263,7 @@ func (p *Renderer) instrument(m *app.Model) {
 	if !ok || h.Failed {
 		msg := "Загружаем свечи…"
 		if ok {
-			msg = "История недоступна · " + p.key("R", "Y") + " обновить"
+			msg = "История недоступна · обновите портфель"
 		}
 		p.text(37, (139+y2)/2, 18, muted, msg)
 	} else {
@@ -279,9 +279,10 @@ func (p *Renderer) instrument(m *app.Model) {
 			{"Позиция", volume(r), ink}, {"Средняя цена", avg, ink}, {"За день", signed(r.Position.DailyPnL), tone(r.Position.DailyPnL)}, {"С открытия", signed(r.Position.UnrealizedPnL), tone(r.Position.UnrealizedPnL)},
 		} {
 			x := 20 + i*154
-			p.text(x, 376, 16, muted, d.name)
-			p.number(x, 406, -18, 145, false, d.c, d.value)
+			p.text(x, 333, 16, muted, d.name)
+			p.number(x, 359, -18, 145, false, d.c, d.value)
 		}
+		p.tradeButtons(r)
 	}
 	mode, expand := "Линия", "Крупнее"
 	if m.Line {
@@ -289,6 +290,33 @@ func (p *Renderer) instrument(m *app.Model) {
 	}
 	if m.Enlarged {
 		expand = "Детали"
+		p.footer("↑ ↓", "Период", "X", mode, p.key("Enter", "A"), expand, p.key("Esc", "B"), "Назад")
+		return
 	}
-	p.footer("↑ ↓", "Период", "X", mode, p.key("Enter", "A"), expand, p.key("Esc", "B"), "Назад")
+	p.footer("↑ ↓", "Период", p.key("Q", "L1"), mode, p.key("Enter", "A"), expand, p.key("Esc", "B"), "Назад", p.key("F1", "Start"), "Помощь")
+}
+
+func (p *Renderer) tradeButtons(r portfolio.Row) {
+	if isBond(r) || r.Asset.Option != nil || r.Asset.Future != nil {
+		p.round(16, 378, 608, 47, 9, surface)
+		p.text(32, 408, 17, muted, "Подать заявку можно на акции и фонды.")
+		return
+	}
+	for i, b := range []struct {
+		key, action string
+		price       *domain.Decimal
+		fg, bg      color.RGBA
+	}{
+		{"X", "Купить", r.Quote.Ask, chartUp, rgb(0x123b32)},
+		{"Y", "Продать", r.Quote.Bid, chartDown, rgb(0x47242d)},
+	} {
+		x := 16 + i*310
+		p.round(x, 376, 298, 49, 9, b.bg)
+		p.round(x+14, 387, 27, 27, 7, b.fg)
+		p.text(x+27-p.width(-17, b.key)/2, 407, -17, base, b.key)
+		p.text(x+52, 408, -20, b.fg, b.action)
+		if b.price != nil && !b.price.IsZero() && portfolio.OrdinaryPrice(r.Asset) {
+			p.number(x+282, 407, -18, 136, true, ink, orderAmount(b.price, r.Asset.QuoteCurrency))
+		}
+	}
 }

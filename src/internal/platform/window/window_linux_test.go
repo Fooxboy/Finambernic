@@ -12,8 +12,16 @@ import (
 
 func TestSDLEventLayout(t *testing.T) {
 	var e sdlEvent
-	if unsafe.Sizeof(e) != 56 || unsafe.Offsetof(e.windowEvent) != 8 || unsafe.Offsetof(e.button) != 12 || unsafe.Offsetof(e.state) != 13 || unsafe.Offsetof(e.scan) != 16 {
+	if unsafe.Sizeof(e) != 56 || unsafe.Offsetof(e.button) != 12 || unsafe.Offsetof(e.state) != 13 || unsafe.Offsetof(e.scan) != 16 {
 		t.Fatal("event layout differs from SDL2 ABI")
+	}
+	// SDL_WindowEvent has a uint32 windowID at offset 8, then the event
+	// discriminator at offset 12. Neither byte is a controller button here.
+	raw := (*[56]byte)(unsafe.Pointer(&e))
+	e.kind = sdlWindow
+	raw[8], raw[12] = 14, 13
+	if got := e.key(false); got != CancelHold {
+		t.Fatalf("focus loss mistaken for window ID, got %d", got)
 	}
 }
 
@@ -24,21 +32,49 @@ func TestSDLInput(t *testing.T) {
 		want  Key
 	}{
 		{sdlEvent{kind: sdlQuit}, false, Close},
-		{sdlEvent{kind: sdlWindow, windowEvent: 14}, false, Close},
+		{sdlEvent{kind: sdlTerminating}, false, Close},
+		{sdlEvent{kind: sdlWindow, button: 14}, false, Close},
+		{sdlEvent{kind: sdlWindow, button: 2}, false, CancelHold},
+		{sdlEvent{kind: sdlWindow, button: 7}, false, CancelHold},
+		{sdlEvent{kind: sdlWindow, button: 13}, false, CancelHold},
+		{sdlEvent{kind: sdlControllerRemoved}, false, CancelHold},
+		{sdlEvent{kind: sdlControllerRemapped}, false, CancelHold},
+		{sdlEvent{kind: sdlJoyRemoved}, true, CancelHold},
+		{sdlEvent{kind: sdlWillBackground}, true, CancelHold},
+		{sdlEvent{kind: sdlDidBackground}, true, CancelHold},
+		{sdlEvent{kind: sdlWillForeground}, true, CancelHold},
+		{sdlEvent{kind: sdlDidForeground}, true, CancelHold},
+		{sdlEvent{kind: sdlRendererReset}, true, CancelHold},
 		{sdlEvent{kind: sdlKeyDown, scan: 40}, false, Accept},
 		{sdlEvent{kind: sdlKeyDown, scan: 40, state: 1}, false, 0},
+		{sdlEvent{kind: sdlKeyUp, scan: 40}, false, ReleaseAccept},
+		{sdlEvent{kind: sdlKeyDown, scan: 88}, false, Accept},
+		{sdlEvent{kind: sdlKeyUp, scan: 88}, false, ReleaseAccept},
+		{sdlEvent{kind: sdlKeyDown, scan: 18}, false, OrdersKey},
+		{sdlEvent{kind: sdlKeyDown, scan: 18, state: 1}, false, 0},
+		{sdlEvent{kind: sdlKeyUp, scan: 18}, false, 0},
 		{sdlEvent{kind: sdlKeyDown, scan: 79, state: 1}, false, Right},
 		{sdlEvent{kind: sdlKeyDown, scan: -1}, false, 0},
 		{sdlEvent{kind: sdlControllerDown, button: 0}, true, 0},
 		{sdlEvent{kind: sdlControllerDown, button: 0}, false, Accept},
+		{sdlEvent{kind: sdlControllerUp, button: 0}, false, ReleaseAccept},
+		{sdlEvent{kind: sdlControllerUp, button: 0}, true, 0},
+		{sdlEvent{kind: sdlControllerUp, button: 1}, false, 0},
+		{sdlEvent{kind: sdlControllerDown, button: 4}, false, OrdersKey},
 		{sdlEvent{kind: sdlControllerDown, button: 13}, false, Left},
 		{sdlEvent{kind: sdlJoyDown, button: 0}, false, 0},
 		{sdlEvent{kind: sdlJoyDown, button: 0}, true, Accept},
+		{sdlEvent{kind: sdlJoyUp, button: 0}, true, ReleaseAccept},
+		{sdlEvent{kind: sdlJoyUp, button: 0}, false, 0},
+		{sdlEvent{kind: sdlJoyUp, button: 1}, true, 0},
 		{sdlEvent{kind: sdlJoyDown, button: 1}, true, Back},
-		{sdlEvent{kind: sdlJoyDown, button: 2}, true, Refresh},
+		{sdlEvent{kind: sdlJoyDown, button: 2}, true, ActionY},
+		{sdlEvent{kind: sdlKeyDown, scan: 28}, false, ActionY},
+		{sdlEvent{kind: sdlControllerDown, button: 3}, false, ActionY},
 		{sdlEvent{kind: sdlJoyDown, button: 3}, true, Toggle},
 		{sdlEvent{kind: sdlJoyDown, button: 4}, true, Prev},
 		{sdlEvent{kind: sdlJoyDown, button: 5}, true, Next},
+		{sdlEvent{kind: sdlJoyDown, button: 6}, true, OrdersKey},
 		{sdlEvent{kind: sdlJoyDown, button: 7}, true, Help},
 		{sdlEvent{kind: sdlJoyDown, button: 200}, true, 0},
 		{sdlEvent{kind: sdlJoyHat, state: 1}, true, Up},
@@ -49,6 +85,37 @@ func TestSDLInput(t *testing.T) {
 	} {
 		if got := tt.event.key(tt.raw); got != tt.want {
 			t.Errorf("%+v raw=%t: got %d want %d", tt.event, tt.raw, got, tt.want)
+		}
+	}
+}
+
+func TestSDLHoldRequiresFreshPressInForeground(t *testing.T) {
+	var in sdlInput
+	for i, step := range []struct {
+		event sdlEvent
+		want  Key
+	}{
+		{sdlEvent{kind: sdlJoyDown}, Accept},
+		{sdlEvent{kind: sdlJoyDown}, 0},
+		{sdlEvent{kind: sdlJoyUp}, ReleaseAccept},
+		{sdlEvent{kind: sdlJoyDown}, Accept},
+		{sdlEvent{kind: sdlWindow, button: 13}, CancelHold},
+		{sdlEvent{kind: sdlJoyDown}, 0},
+		{sdlEvent{kind: sdlWindow, button: 7}, CancelHold},
+		{sdlEvent{kind: sdlWindow, button: 12}, 0},
+		{sdlEvent{kind: sdlJoyDown}, 0},
+		{sdlEvent{kind: sdlWindow, button: 9}, 0},
+		{sdlEvent{kind: sdlJoyDown}, Accept},
+		{sdlEvent{kind: sdlWillBackground}, CancelHold},
+		{sdlEvent{kind: sdlKeyDown, scan: 40}, 0},
+		{sdlEvent{kind: sdlWillForeground}, CancelHold},
+		{sdlEvent{kind: sdlJoyDown}, 0},
+		{sdlEvent{kind: sdlDidForeground}, CancelHold},
+		{sdlEvent{kind: sdlKeyDown, scan: 40, state: 1}, 0},
+		{sdlEvent{kind: sdlKeyDown, scan: 40}, Accept},
+	} {
+		if got := in.key(step.event, true); got != step.want {
+			t.Errorf("step %d: got %d, want %d", i, got, step.want)
 		}
 	}
 }
@@ -80,11 +147,14 @@ func TestSDLSoftwareRenderer(t *testing.T) {
 			if !slices.Contains(keys, Accept) {
 				t.Fatal("Enter did not reach frame")
 			}
-			if push(&sdlEvent{kind: sdlRendererReset}) != 1 {
-				t.Fatal("cannot simulate renderer reset")
+			if push(&sdlEvent{kind: sdlKeyUp, scan: 40}) != 1 || push(&sdlEvent{kind: sdlRendererReset}) != 1 {
+				t.Fatal("cannot simulate release and renderer reset")
 			}
 			return nil, false
 		case 3:
+			if !slices.Contains(keys, ReleaseAccept) || !slices.Contains(keys, CancelHold) {
+				t.Fatalf("frame lost release or reset: %v", keys)
+			}
 			if push(&sdlEvent{kind: sdlQuit}) != 1 {
 				t.Fatal("cannot send quit")
 			}

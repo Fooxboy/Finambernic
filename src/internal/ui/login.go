@@ -10,6 +10,8 @@ import (
 
 func (p *Renderer) deviceLogin(m *app.Model) {
 	switch {
+	case m.Restoring:
+		p.resumeLogin(m)
 	case m.Busy:
 		p.brand(false)
 		p.text(25, 175, -30, ink, "Входим в Финам")
@@ -67,7 +69,7 @@ func (p *Renderer) loginMethods(m *app.Model) {
 			p.right(602, y+52, -22, gold, "→")
 		}
 	}
-	note, c := "Ключ в памяти до выхода. Эта версия не отправляет заявки.", muted
+	note, c := "Полный доступ позволяет отправлять и снимать заявки.", muted
 	if m.Error != "" {
 		note, c = m.Error, chartDown
 	}
@@ -89,7 +91,7 @@ func (p *Renderer) tokenHelp() {
 		p.qr(385, 78, 228, qr.Bitmap())
 	}
 	p.text(23, 355, 17, ink, "Перед входом отключите SSH с заводским паролем.")
-	p.text(23, 384, 17, muted, "На консоли ключ не сохраняется после выхода.")
+	p.text(23, 384, 17, muted, "Ключ с экрана входа не записывается на карту памяти.")
 	p.footer(p.key("Esc", "B"), "Назад", p.key("Enter", "A"), "Выбрать способ входа")
 }
 

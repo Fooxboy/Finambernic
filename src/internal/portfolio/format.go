@@ -11,7 +11,9 @@ import (
 // Keep display work bounded even for small wire values with huge exponents.
 const precisionLimit = 256
 
-func rational(n *domain.Decimal) *big.Rat {
+// Rational parses a broker decimal into a mutable exact value. Missing,
+// malformed and excessively large inputs return nil.
+func Rational(n *domain.Decimal) *big.Rat {
 	if n == nil || len(*n) > precisionLimit {
 		return nil
 	}
@@ -33,9 +35,12 @@ func rational(n *domain.Decimal) *big.Rat {
 	return r
 }
 
-// Keep display rounding out of the model. A non-terminating lot count
-// cannot be represented as Decimal, so the caller can show units instead.
-func exactDecimal(r *big.Rat) *domain.Decimal {
+// ExactDecimal returns nil for non-terminating or excessively large values,
+// keeping display rounding out of order calculations.
+func ExactDecimal(r *big.Rat) *domain.Decimal {
+	if r == nil {
+		return nil
+	}
 	digits, exact := r.FloatPrec()
 	if !exact || digits > precisionLimit {
 		return nil
@@ -54,13 +59,13 @@ func CashAmount(m domain.Money) *domain.Decimal {
 		return nil
 	}
 	amount := new(big.Rat).SetInt64(m.Units)
-	return exactDecimal(amount.Add(amount, big.NewRat(int64(m.Nanos), 1_000_000_000)))
+	return ExactDecimal(amount.Add(amount, big.NewRat(int64(m.Nanos), 1_000_000_000)))
 }
 
 // Format rounds the displayed amount to maxDigits (ties away from zero)
 // and pads it to minDigits. Zero after rounding carries no sign.
 func Format(n *domain.Decimal, minDigits, maxDigits int, signed bool) string {
-	r := rational(n)
+	r := Rational(n)
 	if r == nil {
 		return "—"
 	}
