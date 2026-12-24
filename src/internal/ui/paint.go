@@ -30,6 +30,7 @@ var (
 )
 
 type Renderer struct {
+	Version       string
 	img           *image.RGBA
 	regular, bold *opentype.Font
 	faces         map[int]font.Face

@@ -27,6 +27,9 @@ import (
 
 const desktop = runtime.GOOS == "windows"
 
+// Set by the release build with -ldflags "-X main.version=…".
+var version = "dev"
+
 func main() {
 	path := ""
 	if desktop {
@@ -35,7 +38,12 @@ func main() {
 		}
 	}
 	flag.StringVar(&path, "key-file", path, "путь к локальному файлу с секретным ключом")
+	showVersion := flag.Bool("version", false, "показать версию и выйти")
 	flag.Parse()
+	if *showVersion {
+		fmt.Println("Finambernic", version)
+		return
+	}
 	if err := start(path); err != nil {
 		fmt.Fprintln(os.Stderr, "Не удалось открыть окно Finambernic:", err)
 		os.Exit(1)
@@ -47,6 +55,7 @@ func start(path string) error {
 	if err != nil {
 		return err
 	}
+	renderer.Version = version
 	// No configuration file is needed on a handheld. Older launchers may
 	// still pass the original (non-existent) key file.
 	interactive := path == ""

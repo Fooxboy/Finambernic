@@ -10,6 +10,7 @@ import (
 func (p *Renderer) navigation(m *app.Model) {
 	p.logo(19, 15)
 	p.text(56, 40, -25, ink, "Меню")
+	p.label(149, 38, 16, 102, muted, p.Version)
 	if m.Account >= 0 && m.Account < len(m.Accounts) {
 		name, _ := accountLabels(m.Accounts[m.Account])
 		p.label(260, 37, 17, 245, muted, name)

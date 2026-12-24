@@ -12,6 +12,7 @@ func TestNavigationScreens(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		p.Version = "1.0.0"
 		m := marketFixture()
 		m.Accounts = []app.AccountCard{{Alias: "Основной"}}
 		m.Portfolio.Rows = append(m.Portfolio.Rows, m.Market.Rows["SBER@MISX"])
