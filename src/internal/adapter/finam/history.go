@@ -64,14 +64,40 @@ func (c *Client) Transactions(ctx context.Context, id string, from, to time.Time
 		if err != nil || change != nil && change.Currency != "RUB" {
 			return nil, ErrHistoryIncomplete
 		}
+		original, err := mapMoney(r.ChangeOriginal)
+		if err != nil {
+			return nil, ErrHistoryIncomplete
+		}
 		qty, err := number(r.ChangeQty)
 		if err != nil {
 			return nil, ErrHistoryIncomplete
 		}
-		out[i] = domain.Transaction{ID: r.Id, At: r.Timestamp.AsTime(), Category: r.TransactionCategory.String(),
-			Change: change, TransferQty: qty}
+		out[i] = domain.Transaction{
+			ID: r.Id, At: r.Timestamp.AsTime(), Category: r.TransactionCategory.String(),
+			Name: strings.TrimSpace(r.TransactionName), Symbols: transactionSymbols(r),
+			Change: change, Original: original, TransferQty: qty,
+		}
 	}
 	return out, nil
+}
+
+// Symbols is the complete list. Older responses only have Symbol. Preserve
+// the broker's order and venue, without repeating a multi-symbol cash flow.
+func transactionSymbols(r *accounts.Transaction) []string {
+	var out []string
+	seen := make(map[string]bool, len(r.Symbols))
+	for _, raw := range r.Symbols {
+		symbol := strings.TrimSpace(raw)
+		if !validID(symbol) || seen[symbol] {
+			continue
+		}
+		seen[symbol] = true
+		out = append(out, symbol)
+	}
+	if symbol := strings.TrimSpace(r.Symbol); len(out) == 0 && validID(symbol) {
+		out = append(out, symbol)
+	}
+	return out
 }
 
 // Trades returns executions in [from, to), oldest first. Some executions
@@ -103,8 +129,10 @@ func (c *Client) Trades(ctx context.Context, id string, from, to time.Time) ([]d
 		if err != nil {
 			return nil, err
 		}
-		out[i] = domain.Trade{ID: r.TradeId, At: r.Timestamp.AsTime(), Symbol: r.Symbol, Side: strings.TrimPrefix(r.Side.String(), "SIDE_"),
-			Quantity: qty, Price: price, Currency: r.Currency, Commission: fee}
+		out[i] = domain.Trade{
+			ID: r.TradeId, OrderID: r.OrderId, At: r.Timestamp.AsTime(), Symbol: r.Symbol,
+			Side: strings.TrimPrefix(r.Side.String(), "SIDE_"), Quantity: qty, Price: price, Currency: r.Currency, Commission: fee,
+		}
 	}
 	return out, nil
 }

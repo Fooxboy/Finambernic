@@ -74,7 +74,7 @@ func TestHistoryReadOnlyRPC(t *testing.T) {
 		},
 		tr: func(span *interval.Interval) ([]*v1.AccountTrade, error) {
 			check(span)
-			sell := &v1.AccountTrade{TradeId: "a", AccountId: "account1", Symbol: "TEST@MISX", Timestamp: timestamppb.New(to.Add(-1)),
+			sell := &v1.AccountTrade{TradeId: "a", OrderId: "order123", AccountId: "account1", Symbol: "TEST@MISX", Timestamp: timestamppb.New(to.Add(-1)),
 				Side: v1.Side_SIDE_SELL, Price: &decimal.Decimal{Value: "120.1200"}, Size: &decimal.Decimal{Value: "-17.5"}, Currency: "USD",
 				Commission: &v1.AccountTrade_Commission{Currency: "RUB", Value: &decimal.Decimal{Value: "-1.000000003"}}}
 			buy := &v1.AccountTrade{TradeId: "b", AccountId: "account1", Symbol: "TEST@MISX", Timestamp: span.StartTime,
@@ -86,15 +86,42 @@ func TestHistoryReadOnlyRPC(t *testing.T) {
 	tx, err := c.Transactions(t.Context(), "account1", from, to)
 	if err != nil || len(tx) != 2 || tx[0].ID != "a" || !tx[0].At.Equal(from) || tx[0].Category != "WITHDRAW" ||
 		tx[0].Change == nil || *tx[0].Change != (domain.Money{Currency: "RUB", Units: -10, Nanos: -17}) || tx[0].TransferQty != nil ||
+		tx[0].Original == nil || *tx[0].Original != (domain.Money{Currency: "USD", Units: -1}) || tx[1].Original != nil ||
 		tx[1].Category != "TRANSFER" || tx[1].Change != nil || tx[1].TransferQty == nil || *tx[1].TransferQty != "-1.50" {
 		t.Fatalf("unexpected transactions: %v", err)
 	}
 	tr, err := c.Trades(t.Context(), "account1", from, to)
 	if err != nil || len(tr) != 2 || tr[0].ID != "b" || tr[0].Side != "BUY" || tr[0].Commission != nil ||
+		tr[0].OrderID != "" || tr[1].OrderID != "order123" ||
 		tr[1].Symbol != "TEST@MISX" || tr[1].Side != "SELL" || tr[1].Currency != "USD" || !tr[1].At.Equal(to.Add(-1)) ||
 		tr[1].Quantity == nil || *tr[1].Quantity != "17.5" || tr[1].Price == nil || *tr[1].Price != "120.1200" ||
 		tr[1].Commission == nil || *tr[1].Commission != (domain.Money{Currency: "RUB", Units: -1, Nanos: -3}) {
 		t.Fatalf("unexpected executions: %v", err)
+	}
+}
+
+func TestHistoryTransactionDetails(t *testing.T) {
+	from := time.Unix(1_750_000_000, 0)
+	s := &historyServer{tx: func(span *interval.Interval) ([]*accounts.Transaction, error) {
+		return []*accounts.Transaction{
+			{Id: "a", Timestamp: span.StartTime, TransactionCategory: accounts.Transaction_INCOME,
+				TransactionName: "  Выплата купона  ", Symbol: "TEST@MISX", Change: &money.Money{CurrencyCode: "RUB", Units: 100},
+				Symbols: []string{" TEST@MISX ", "", "ALT@MISX", "TEST@MISX", "TEST@OTHER"}},
+			{Id: "b", Timestamp: span.StartTime, Symbol: " LEGACY@MISX ", Symbols: []string{"  "}},
+			{Id: "c", Timestamp: span.StartTime, TransactionCategory: accounts.Transaction_DEPOSIT},
+		}, nil
+	}}
+	rows, err := s.client(t).Transactions(t.Context(), "account1", from, from.Add(time.Hour))
+	if err != nil || len(rows) != 3 {
+		t.Fatalf("operation count=%d, error=%v", len(rows), err)
+	}
+	if rows[0].Name != "Выплата купона" || rows[0].Category != "INCOME" ||
+		!slices.Equal(rows[0].Symbols, []string{"TEST@MISX", "ALT@MISX", "TEST@OTHER"}) ||
+		rows[0].Change == nil || rows[0].Change.Units != 100 {
+		t.Fatal("lost transaction name, amount, venue or symbol order")
+	}
+	if !slices.Equal(rows[1].Symbols, []string{"LEGACY@MISX"}) || len(rows[2].Symbols) != 0 || rows[2].Name != "" {
+		t.Fatal("legacy symbol fallback or empty transaction metadata")
 	}
 }
 
@@ -223,6 +250,7 @@ func TestHistoryRejectsMalformedResponses(t *testing.T) {
 		{Id: "private", Timestamp: timestamppb.New(from.Add(-time.Second))},
 		{Id: "private", Timestamp: stamp, Change: &money.Money{CurrencyCode: "USD"}},
 		{Id: "private", Timestamp: stamp, Change: &money.Money{CurrencyCode: "RUB", Nanos: 1_000_000_000}},
+		{Id: "private", Timestamp: stamp, ChangeOriginal: &money.Money{CurrencyCode: "USD", Units: 1, Nanos: -1}},
 		{Id: "private", Timestamp: stamp, ChangeQty: &decimal.Decimal{Value: "private"}},
 		{Id: "ok", Timestamp: stamp, TransactionCategory: accounts.Transaction_INCOME},
 	} {

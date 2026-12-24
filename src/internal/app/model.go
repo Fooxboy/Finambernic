@@ -42,6 +42,7 @@ const (
 	PairPhone
 	Analytics
 	Market
+	Operations
 )
 
 type Effect int
@@ -68,6 +69,7 @@ const (
 	FetchAnalysis
 	FetchMarket
 	SaveMarket
+	FetchOperations
 )
 
 const PageSize = 4
@@ -109,6 +111,7 @@ type Model struct {
 	Account, Index, Offset, CashIndex, Period int
 	Portfolio                                 portfolio.Portfolio
 	Analysis                                  Analysis
+	Ops                                       OperationsView
 	Market                                    Browser
 	Depth                                     Depth
 	Menu                                      Menu
@@ -129,6 +132,7 @@ func (m *Model) Clear() {
 	m.Book, m.Hold = Book{}, Hold{}
 	m.Portfolio = portfolio.Portfolio{}
 	m.Analysis = Analysis{}
+	m.Ops = OperationsView{}
 	m.Market = Browser{}
 	m.Depth = Depth{}
 	m.Menu = Menu{}
@@ -286,6 +290,9 @@ func (m *Model) HandleAt(k Key, now time.Time) Effect {
 	}
 	if m.Page == Analytics {
 		return m.analysisInput(k)
+	}
+	if m.Page == Operations {
+		return m.operationsInput(k)
 	}
 	if m.Page == Market {
 		return m.marketInput(k)
@@ -458,6 +465,8 @@ func (m *Model) HandleAt(k Key, now time.Time) Effect {
 			}
 		case Cash:
 			switch k {
+			case Toggle:
+				return m.openOperations()
 			case Up:
 				m.CashIndex--
 			case Down:

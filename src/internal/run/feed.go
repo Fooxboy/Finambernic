@@ -65,6 +65,7 @@ type Feed struct {
 	stopQuotes       context.CancelFunc
 	browsing         bool
 	analysis         *analysisLoad
+	operations       *operationsLoad
 	depth            *depthLoad
 }
 
@@ -503,6 +504,9 @@ func (f *Feed) Poll(m *app.Model, now time.Time) bool {
 		return false
 	}
 	changed, rebuild := f.pollAnalysis(m), false
+	if f.pollOperations(m) {
+		changed = true
+	}
 	for range len(f.events) {
 		u := <-f.events
 		if u.epoch != 0 && u.epoch != f.epoch {

@@ -18,7 +18,7 @@ func TestMenuNavigationAndShortcuts(t *testing.T) {
 	press(t, &m, Up, None, Cash)
 	press(t, &m, Accept, FetchAnalysis, Analytics)
 	press(t, &m, Help, None, Analytics)
-	press(t, &m, Right, None, Analytics)
+	press(t, &m, Left, None, Analytics)
 	press(t, &m, Accept, FetchBook, Analytics)
 	if m.Book.Mode != OrderList || m.Menu.Open {
 		t.Fatal("order overlay not opened")
@@ -26,12 +26,13 @@ func TestMenuNavigationAndShortcuts(t *testing.T) {
 	press(t, &m, Back, None, Analytics)
 	press(t, &m, Help, None, Analytics)
 	press(t, &m, Up, None, Analytics)
+	press(t, &m, Left, None, Analytics)
 	press(t, &m, Accept, FetchMarket, Market)
 	if m.Market.Tab != 1 || !m.Market.Loading || m.Analysis.Loading {
 		t.Fatal("favorites did not replace analysis")
 	}
 	press(t, &m, Help, None, Market)
-	press(t, &m, Up, None, Market)
+	press(t, &m, Right, None, Market)
 	press(t, &m, Accept, None, Holdings)
 	press(t, &m, Help, None, Holdings)
 	press(t, &m, ActionY, OpenAccount, Holdings)
@@ -85,7 +86,7 @@ func TestMenuDepthFromMarketAndPortfolio(t *testing.T) {
 	}
 	press(t, &m, Help, None, Holdings)
 	press(t, &m, Up, None, Holdings)
-	press(t, &m, Right, None, Holdings)
+	press(t, &m, Left, None, Holdings)
 	press(t, &m, Accept, LeaveAccount, Accounts)
 	if m.Depth.Active || m.Menu.Open || m.Selected() != "" || m.Market.Catalog != nil {
 		t.Fatal("leaked account state")

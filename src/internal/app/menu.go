@@ -12,12 +12,16 @@ const (
 	NavHoldings Section = iota
 	NavMarket
 	NavFavorites
-	NavDepth
 	NavAnalysis
+	NavDepth
 	NavOrders
 	NavCash
+	NavOperations
 	NavAccounts
+	navCount
 )
+
+const MenuColumns = 3
 
 type Menu struct {
 	Open bool
@@ -29,7 +33,7 @@ func (m *Model) canOpenMenu() bool {
 		return false
 	}
 	switch m.Page {
-	case Holdings, Market, Analytics, Cash, Instrument:
+	case Holdings, Market, Analytics, Cash, Instrument, Operations:
 		return true
 	}
 	return false
@@ -46,6 +50,8 @@ func (m *Model) currentSection() Section {
 		return NavAnalysis
 	case Cash:
 		return NavCash
+	case Operations:
+		return NavOperations
 	case Instrument:
 		if m.Depth.Active {
 			return NavDepth
@@ -84,11 +90,16 @@ func (m *Model) menuInput(k Key, now time.Time) Effect {
 			return m.HandleAt(Refresh, now)
 		}
 	case Up:
-		menu.Item = (menu.Item + 6) % 8
+		menu.Item = (menu.Item + navCount - MenuColumns) % navCount
 	case Down:
-		menu.Item = (menu.Item + 2) % 8
+		menu.Item = (menu.Item + MenuColumns) % navCount
 	case Left, Right:
-		menu.Item ^= 1
+		step := Section(1)
+		if k == Left {
+			step = -1
+		}
+		col := menu.Item % MenuColumns
+		menu.Item = menu.Item - col + (col+step+MenuColumns)%MenuColumns
 	case Accept:
 		return m.navigate(menu.Item)
 	}
@@ -102,6 +113,8 @@ func (m *Model) navigate(item Section) Effect {
 		item = NavMarket
 	}
 	switch item {
+	case NavOperations:
+		return m.openOperations()
 	case NavOrders:
 		// Orders are an overlay. Back returns to the exact previous screen.
 		m.Book = Book{Mode: OrderList}
@@ -124,6 +137,7 @@ func (m *Model) navigate(item Section) Effect {
 		m.Depth = Depth{Active: true}
 		return effect
 	}
+	m.Ops = OperationsView{}
 	m.Depth = Depth{}
 	m.Enlarged, m.Info = false, false
 	m.Market.Card = domain.Listing{}

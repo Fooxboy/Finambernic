@@ -20,29 +20,34 @@ func (p *Renderer) navigation(m *app.Model) {
 	if symbol := m.MenuSymbol(); symbol != "" {
 		depth = displaySymbol(symbol)
 	}
+	history := "Сделки и выплаты"
+	if m.Page == app.Instrument && m.Selected() != "" {
+		history = "По " + displaySymbol(m.Selected())
+	}
 	items := [...]struct{ title, detail string }{
-		app.NavHoldings:  {"Портфель", fmt.Sprintf("Позиций  ·  %d", len(m.Portfolio.Rows))},
-		app.NavMarket:    {"Рынок", "Поиск инструментов"},
-		app.NavFavorites: {"Избранное", fmt.Sprintf("В списке  ·  %d", len(m.Market.Favorites))},
-		app.NavDepth:     {"Стакан", depth},
-		app.NavAnalysis:  {"Аналитика", "Доход и структура"},
-		app.NavOrders:    {"Заявки", "Активные и все"},
-		app.NavCash:      {"Деньги", "Остатки по валютам"},
-		app.NavAccounts:  {"Счета", "Выбрать счёт"},
+		app.NavHoldings:   {"Портфель", fmt.Sprintf("Позиций  ·  %d", len(m.Portfolio.Rows))},
+		app.NavMarket:     {"Рынок", "Поиск инструментов"},
+		app.NavFavorites:  {"Избранное", fmt.Sprintf("В списке  ·  %d", len(m.Market.Favorites))},
+		app.NavDepth:      {"Стакан", depth},
+		app.NavAnalysis:   {"Аналитика", "Доход и структура"},
+		app.NavOrders:     {"Заявки", "Активные и все"},
+		app.NavCash:       {"Деньги", "Остатки по валютам"},
+		app.NavOperations: {"История", history},
+		app.NavAccounts:   {"Счета", "Выбрать счёт"},
 	}
 	for i, it := range items {
-		x, y := 16+(i%2)*310, 61+(i/2)*94
+		x, y := 16+(i%app.MenuColumns)*206, 61+(i/app.MenuColumns)*125
 		key := app.Section(i)
 		fg, bg := ink, surface
 		if key == m.Menu.Item {
 			fg, bg = gold, focus
-			p.round(x, y, 298, 84, 11, gold)
+			p.round(x, y, 196, 115, 11, gold)
 		}
-		p.round(x+2, y+2, 294, 80, 9, bg)
-		p.round(x+15, y+18, 48, 48, 12, base)
-		p.menuIcon(key, x+39, y+42)
-		p.text(x+77, y+36, -21, fg, it.title)
-		p.label(x+77, y+61, 16, 207, muted, it.detail)
+		p.round(x+2, y+2, 192, 111, 9, bg)
+		p.round(x+76, y+10, 44, 44, 12, base)
+		p.menuIcon(key, x+98, y+32)
+		p.text(x+98-p.width(-20, it.title)/2, y+77, -20, fg, it.title)
+		p.label(x+98-min(88, p.width(16, it.detail)/2), y+99, 16, 176, muted, it.detail)
 	}
 	keys := []string{"↑↓ ←→", "Выбор", p.key("Enter", "A"), "Открыть", "X", "Помощь"}
 	if m.Page == app.Holdings {
@@ -101,6 +106,12 @@ func (p *Renderer) menuIcon(section app.Section, x, y int) {
 		p.round(x-5, y-5, 10, 11, 5, chartUp)
 		p.box(x-11, y-1, 3, 3, chartUp)
 		p.box(x+8, y-1, 3, 3, chartUp)
+	case app.NavOperations:
+		frame(-15, -15, 30, 30, 15, gold)
+		p.round(x-1, y-9, 3, 11, 1, gold)
+		for i := range 7 {
+			p.box(x+i, y+i/2, 2, 3, gold)
+		}
 	case app.NavAccounts:
 		frame(-7, -14, 14, 14, 7, gold)
 		frame(-13, 3, 26, 12, 6, gold)

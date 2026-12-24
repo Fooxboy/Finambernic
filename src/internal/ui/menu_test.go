@@ -30,5 +30,22 @@ func TestNavigationScreens(t *testing.T) {
 		}
 		m.Handle(app.Back)
 		tradeFrame(t, p, &m, "nav-chart")
+		m.Handle(app.Back)
+		m.Handle(app.Help)
+		m.Handle(app.Up)
+		m.Handle(app.Right)
+		if !m.Menu.Open || m.Menu.Item != app.NavOperations {
+			t.Fatal("menu not focused on history")
+		}
+		tradeFrame(t, p, &m, "nav-history")
+		if m.Handle(app.Accept) != app.FetchOperations || !Animating(&m) {
+			t.Fatal("expected loading state on opening history")
+		}
+		m.Handle(app.Help)
+		m.Handle(app.Toggle)
+		if !m.Help || Animating(&m) {
+			t.Fatal("history help should cover the loading indicator")
+		}
+		tradeFrame(t, p, &m, "operations-help")
 	}
 }

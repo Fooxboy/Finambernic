@@ -19,6 +19,12 @@ func (p *Renderer) Draw(m *app.Model) *image.RGBA {
 		p.navigation(m)
 	case m.Book.Mode != 0:
 		p.orderBook(m)
+	case m.Page == app.Operations:
+		if m.Help {
+			p.operationsHelp()
+		} else {
+			p.operations(m)
+		}
 	case m.Page == app.Market:
 		if m.Help {
 			p.marketHelp(m)
@@ -137,6 +143,8 @@ func Animating(m *app.Model) bool {
 				}
 			}
 		}
+	case app.Operations:
+		return m.Ops.Loading
 	case app.Analytics:
 		return m.Analysis.Loading || m.Analysis.LoadingAssets
 	case app.Accounts:
@@ -483,6 +491,27 @@ func (p *Renderer) help(m *app.Model) {
 		p.text(24, 378, 16, muted, "Под ценой — время котировки (МСК) или источник «счёт».")
 		p.text(24, 403, 16, muted, "Прочерк — нет данных или нельзя надёжно оценить позицию.")
 	}
+	p.footer(p.key("Esc", "B"), "Назад", p.key("F1", "Start"), "Закрыть подсказку")
+}
+
+func (p *Renderer) operationsHelp() {
+	p.logo(19, 10)
+	p.text(56, 35, -24, ink, "История операций")
+	for i, row := range [][2]string{
+		{p.key("Q / E", "L1 / R1"), "Сегодня, 7, 30 или 90 дней, включая сегодня"},
+		{"↑ ↓", "Выбрать операцию или поле фильтра"},
+		{"← →", "Листать по четыре строки или изменить фильтр"},
+		{p.key("Enter", "A"), "Детали операции · в фильтрах вернуться к списку"},
+		{"X", "Фильтры · в деталях показать операции по бумаге"},
+		{p.key("R", "Y"), "Обновить список · в фильтрах сбросить выбор"},
+		{p.key("Esc", "B"), "Назад"},
+	} {
+		p.text(24, 83+i*35, -17, gold, row[0])
+		p.label(114, 83+i*35, 18, 503, ink, row[1])
+	}
+	p.text(24, 337, 16, muted, "Даты и время указаны по Москве. Сверху — свежие операции.")
+	p.text(24, 365, 16, muted, "Комиссия в деталях сделки может входить в отдельное")
+	p.text(24, 387, 16, muted, "списание по счёту. Не складывайте их повторно.")
 	p.footer(p.key("Esc", "B"), "Назад", p.key("F1", "Start"), "Закрыть подсказку")
 }
 

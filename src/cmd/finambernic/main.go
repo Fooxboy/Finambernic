@@ -275,6 +275,8 @@ func (t *terminal) frame(keys []window.Key) (*image.RGBA, bool) {
 			t.fetchBook()
 		case app.FetchAnalysis:
 			t.feed.Analyze(&t.model)
+		case app.FetchOperations:
+			t.feed.LoadOperations(&t.model)
 		case app.FetchMarket:
 			t.fetchMarket()
 		case app.SaveMarket:

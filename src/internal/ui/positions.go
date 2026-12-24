@@ -298,7 +298,7 @@ func (p *Renderer) cash(m *app.Model) {
 		p.text(35, y+34, -20, gold, v.Currency)
 		p.number(601, y+34, -22, 405, true, ink, portfolio.Format(portfolio.CashAmount(v), 2, 9, false))
 	}
-	p.footer("↑ ↓", "Валюты", p.key("Esc", "B"), "Позиции", p.key("R", "Y"), "Обновить", p.key("O", "Select"), "Заявки", p.key("F1", "Start"), "Меню")
+	p.footer("↑ ↓", "Валюты", "X", "История", p.key("R", "Y"), "Обновить", p.key("O", "Select"), "Заявки", p.key("Esc", "B"), "Назад")
 }
 
 func (p *Renderer) instrument(m *app.Model) {
