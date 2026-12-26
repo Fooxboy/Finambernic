@@ -21,9 +21,24 @@ const (
 	newsLimit = 60
 )
 
+type NewsStyle uint8
+
+const (
+	NewsBold NewsStyle = 1 << iota
+	NewsItalic
+	NewsLink
+)
+
 type NewsLine struct {
-	Text    string
-	Heading bool
+	Text           string
+	Heading, Quote bool
+	// Sparse style changes at UTF-8 byte offsets within Text.
+	Spans []NewsSpan
+}
+
+type NewsSpan struct {
+	Start int
+	Style NewsStyle
 }
 
 type NewsView struct {

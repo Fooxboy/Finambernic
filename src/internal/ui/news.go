@@ -4,11 +4,10 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"unicode"
+	"unicode/utf8"
 
 	"github.com/Fooxboy/Finambernic/src/internal/app"
 	"github.com/Fooxboy/Finambernic/src/internal/domain"
-	"golang.org/x/image/math/fixed"
 )
 
 func (p *Renderer) news(m *app.Model) {
@@ -141,11 +140,8 @@ func (p *Renderer) newsRow(item domain.NewsItem, symbols []string, y int, select
 	p.text(31, y+31, -19, fg, at.Format("15:04"))
 	p.text(32, y+54, 16, muted, at.Format("02.01"))
 	p.box(94, y+13, 1, 47, edge)
-	headline := item.Title
-	if strings.TrimSpace(headline) == "" {
-		headline = item.Text
-	}
-	lines := p.newsWrap(headline, 17, 496, 3)
+	headline := newsHeadline(item.Title, item.Text)
+	lines := p.wrapArticle(app.NewsLine{Text: headline}, 496, 3)
 	if len(lines) == 1 {
 		y += 9
 	}
@@ -154,74 +150,37 @@ func (p *Renderer) newsRow(item domain.NewsItem, symbols []string, y int, select
 	p.label(max(398, 607-p.width(15, source)), y+21, 15, 209, muted, source)
 	for i, line := range lines[:min(2, len(lines))] {
 		if i == 1 && len(lines) > 2 {
-			line += "…"
+			for p.width(17, strings.ReplaceAll(line.Text, "₽", "Р")+"…") > 498 {
+				_, n := utf8.DecodeLastRuneInString(line.Text)
+				line.Text = line.Text[:len(line.Text)-n]
+			}
+			line.Text += "…"
 		}
-		p.label(109, y+42+i*20, 17, 498, ink, line)
+		p.drawNewsLine(109, y+42+i*20, 17, line)
 	}
 }
 
-// Measure by glyph, breaking at whitespace where possible. Long URLs and
-// words without spaces must advance by at least one rune on every line.
-func (p *Renderer) newsWrap(text string, size, width, limit int) []string {
-	var lines []string
-	face := p.face(size)
-	for len(text) > 0 && (limit == 0 || len(lines) < limit) {
-		text = strings.TrimLeftFunc(text, unicode.IsSpace)
-		if text == "" {
-			break
-		}
-		end, space := len(text), -1
-		var advance fixed.Int26_6
-		var prev rune
-		for i, r := range text {
-			if r == '\n' || r == '\r' {
-				end = i
-				break
-			}
-			if unicode.IsSpace(r) {
-				space = i
-			}
-			if i > 0 {
-				advance += face.Kern(prev, r)
-			}
-			a, _ := face.GlyphAdvance(r)
-			advance += a
-			if advance.Ceil() > width && i > 0 {
-				end = i
-				if space > 0 {
-					end = space
-				}
-				break
-			}
-			prev = r
-		}
-		lines = append(lines, text[:end])
-		text = text[end:]
-	}
-	return lines
-}
-
-// ArticleLines is called once on open. Scrolling and quote redraws reuse
+// ArticleLines measures text once on open. Scrolling and quote redraws reuse
 // the measured lines without traversing the entire publication each frame.
 func (p *Renderer) ArticleLines(article domain.NewsItem) []app.NewsLine {
 	var lines []app.NewsLine
-	for _, s := range p.newsWrap(article.Title, -21, 556, 0) {
-		lines = append(lines, app.NewsLine{Text: s, Heading: true})
+	for _, block := range newsBlocks(article.Title, false) {
+		block.Heading = true
+		lines = append(lines, p.wrapArticle(block, 556, 0)...)
 	}
-	body := article.Text
-	if body == "" {
-		body = "Источник опубликовал только заголовок."
+	body := newsBlocks(article.Text, false)
+	if len(body) == 0 {
+		body = []app.NewsLine{{Text: "Источник опубликовал только заголовок."}}
 	}
-	for paragraph := range strings.SplitSeq(body, "\n") {
-		if strings.TrimSpace(paragraph) == "" {
-			continue
+	if len(lines) > 0 {
+		lines = append(lines, app.NewsLine{})
+	}
+	for _, block := range body {
+		width := 556
+		if block.Quote {
+			width -= 15
 		}
-		if len(lines) > 0 {
-			lines = append(lines, app.NewsLine{})
-		}
-		for _, s := range p.newsWrap(paragraph, 19, 556, 0) {
-			lines = append(lines, app.NewsLine{Text: s})
-		}
+		lines = append(lines, p.wrapArticle(block, width, 0)...)
 	}
 	return lines
 }
@@ -235,11 +194,7 @@ func (p *Renderer) newsArticle(v *app.NewsView) {
 	top := max(0, min(v.Top, len(v.Lines)-app.NewsLines))
 	last := min(top+app.NewsLines, len(v.Lines))
 	for i, line := range v.Lines[top:last] {
-		size, c := 19, ink
-		if line.Heading {
-			size, c = -21, gold
-		}
-		p.text(32, 84+i*26, size, c, line.Text)
+		p.drawNewsLine(32, 84+i*26, 19, line)
 	}
 	if len(v.Lines) > app.NewsLines {
 		h := max(15, 308*app.NewsLines/len(v.Lines))

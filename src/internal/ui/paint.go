@@ -34,6 +34,7 @@ type Renderer struct {
 	img           *image.RGBA
 	regular, bold *opentype.Font
 	faces         map[int]font.Face
+	newsItalic    font.Face
 	pc            bool
 }
 
@@ -110,12 +111,13 @@ func (p *Renderer) number(x, y, size, w int, right bool, c color.RGBA, s string)
 	}
 	p.text(x, y, size, c, s)
 	if rubles {
-		left := x + p.width(size, strings.TrimSuffix(s, "Р")) - 1
-		width := p.width(size, "Р")
-		stroke := max(1, width/7)
-		p.box(left, y-(width+1)/2, width/2, stroke, c)
-		p.box(left, y-(width+2)/4, width*3/4, stroke, c)
+		p.rubleBars(x+p.width(size, strings.TrimSuffix(s, "Р")), y, p.width(size, "Р"), c)
 	}
+}
+func (p *Renderer) rubleBars(x, y, width int, c color.RGBA) {
+	stroke := max(1, width/7)
+	p.box(x-1, y-(width+1)/2, width/2, stroke, c)
+	p.box(x-1, y-(width+2)/4, width*3/4, stroke, c)
 }
 func (p *Renderer) box(x, y, w, h int, c color.RGBA) {
 	draw.Draw(p.img, image.Rect(x, y, x+w, y+h), image.NewUniform(c), image.Point{}, draw.Src)
