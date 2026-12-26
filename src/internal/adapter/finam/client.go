@@ -13,7 +13,9 @@ import (
 	"github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1/accounts"
 	"github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1/assets"
 	"github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1/auth"
+	"github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1/corporateactions"
 	"github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1/marketdata"
+	"github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1/news"
 	"github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1/orders"
 	"github.com/Fooxboy/Finambernic/src/internal/domain"
 	"google.golang.org/grpc"
@@ -41,10 +43,14 @@ type Client struct {
 	auth     auth.AuthServiceClient
 	accounts accounts.AccountsServiceClient
 	market   marketdata.MarketDataServiceClient
+	news     news.NewsServiceClient
 	assets   assets.AssetsServiceClient
+	actions  corporateactions.CorporateActionsServiceClient
 	orders   orders.OrdersServiceClient
 
 	tradesPace, transactionsPace historyPacer
+	dividendsPace, bondsPace     historyPacer
+	newsPace                     historyPacer
 
 	// Only one caller refreshes credentials. Others can cancel while waiting.
 	gate   chan struct{}
@@ -75,6 +81,9 @@ func readOnlyUnary(ctx context.Context, method string, req, reply any, cc *grpc.
 		assets.AssetsService_Clock_FullMethodName, assets.AssetsService_Assets_FullMethodName,
 		assets.AssetsService_GetAsset_FullMethodName, assets.AssetsService_AllAssets_FullMethodName,
 		assets.AssetsService_GetAssetParams_FullMethodName, assets.AssetsService_Schedule_FullMethodName,
+		corporateactions.CorporateActionsService_GetFutureDividends_FullMethodName,
+		corporateactions.CorporateActionsService_GetFutureBondsEvents_FullMethodName,
+		news.NewsService_GetNewsHistory_FullMethodName,
 		marketdata.MarketDataService_LastQuote_FullMethodName, marketdata.MarketDataService_Bars_FullMethodName,
 		marketdata.MarketDataService_OrderBook_FullMethodName:
 		return invoke(ctx, method, req, reply, cc, opts...)
@@ -91,7 +100,8 @@ func readOnlyUnary(ctx context.Context, method string, req, reply any, cc *grpc.
 func readOnlyStream(ctx context.Context, desc *grpc.StreamDesc, cc *grpc.ClientConn, method string, open grpc.Streamer, opts ...grpc.CallOption) (grpc.ClientStream, error) {
 	switch method {
 	case accounts.AccountsService_SubscribeAccount_FullMethodName, marketdata.MarketDataService_SubscribeQuote_FullMethodName,
-		marketdata.MarketDataService_SubscribeOrderBook_FullMethodName:
+		marketdata.MarketDataService_SubscribeOrderBook_FullMethodName,
+		news.NewsService_SubscribeNews_FullMethodName:
 		return open(ctx, desc, cc, method, opts...)
 	default:
 		return nil, status.Error(codes.PermissionDenied, "RPC disabled locally")
@@ -157,7 +167,9 @@ func newClient(conn *grpc.ClientConn, secret string) *Client {
 		auth:     auth.NewAuthServiceClient(conn),
 		accounts: accounts.NewAccountsServiceClient(conn),
 		market:   marketdata.NewMarketDataServiceClient(conn),
+		news:     news.NewNewsServiceClient(conn),
 		assets:   assets.NewAssetsServiceClient(conn),
+		actions:  corporateactions.NewCorporateActionsServiceClient(conn),
 		orders:   orders.NewOrdersServiceClient(conn),
 		gate:     make(chan struct{}, 1),
 		secret:   secret,

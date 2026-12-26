@@ -66,6 +66,8 @@ type Feed struct {
 	browsing         bool
 	analysis         *analysisLoad
 	operations       *operationsLoad
+	calendar         *calendarLoad
+	news             *newsLoad
 	depth            *depthLoad
 }
 
@@ -503,8 +505,12 @@ func (f *Feed) Poll(m *app.Model, now time.Time) bool {
 	if f.ctx.Err() != nil {
 		return false
 	}
-	changed, rebuild := f.pollAnalysis(m), false
+	changed := f.pollAnalysis(m)
+	var rebuild, accountChanged bool
 	if f.pollOperations(m) {
+		changed = true
+	}
+	if f.pollCalendar(m) {
 		changed = true
 	}
 	for range len(f.events) {
@@ -519,6 +525,7 @@ func (f *Feed) Poll(m *app.Model, now time.Time) bool {
 			m.Busy = false
 			m.Error = "Не удалось загрузить счёт"
 		case u.account != nil:
+			f.checkCalendarPositions(m, u.account.Positions)
 			f.account = *u.account
 			m.Ticket.UpdateFunds(f.account)
 			m.Busy = false
@@ -526,7 +533,7 @@ func (f *Feed) Poll(m *app.Model, now time.Time) bool {
 			m.AccountPolling, m.AccountReason = u.polled, u.reason
 			m.AccountStreaming = u.streamed
 			m.Updated = now
-			rebuild = true
+			rebuild, accountChanged = true, true
 		case u.accountDown:
 			// A later snapshot in this same batch must not resume a hold.
 			m.Hold = app.Hold{}
@@ -580,6 +587,9 @@ func (f *Feed) Poll(m *app.Model, now time.Time) bool {
 	if rebuild {
 		f.marketRows(m)
 		m.SetPortfolio(portfolio.Build(f.account, f.items))
+	}
+	if f.pollNews(m, accountChanged) {
+		changed = true
 	}
 	if !m.Updated.IsZero() {
 		f.reconcile(m, now)

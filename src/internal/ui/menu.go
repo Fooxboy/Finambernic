@@ -15,17 +15,24 @@ func (p *Renderer) navigation(m *app.Model) {
 		return
 	}
 	p.logo(19, 15)
-	p.text(56, 40, -25, ink, "Меню")
-	p.label(149, 38, 16, 102, muted, p.Version)
+	p.text(56, 29, -24, ink, "Меню")
+	p.label(144, 28, 16, 110, muted, p.Version)
 	if m.Sound.SaveError {
-		p.text(248, 37, 15, chartDown, "Звук не сохранён")
+		p.text(56, 50, 15, chartDown, "Звук не сохранён")
 	} else if m.Account >= 0 && m.Account < len(m.Accounts) {
 		name, _ := accountLabels(m.Accounts[m.Account])
-		p.label(255, 37, 17, 175, muted, name)
+		p.label(56, 50, 16, 194, muted, name)
 	}
-	p.marketBadge(448, 16, 34, p.key("Q", "L1"))
-	p.gear(504, 29)
-	p.text(526, 36, -17, ink, "Настройки")
+	x := 448
+	if m.Page != app.Accounts {
+		x = 260
+		p.marketBadge(452, 16, 34, p.key("E", "R1"))
+		p.calendarIcon(505, 30)
+		p.text(526, 36, -17, ink, "Календарь")
+	}
+	p.marketBadge(x, 16, 34, p.key("Q", "L1"))
+	p.gear(x+56, 29)
+	p.text(x+78, 36, -17, ink, "Настройки")
 	depth := "Выбрать бумагу"
 	if symbol := m.MenuSymbol(); symbol != "" {
 		depth = displaySymbol(symbol)
@@ -71,11 +78,22 @@ func (p *Renderer) navigation(m *app.Model) {
 		p.footer(p.key("Q", "L1"), "Настройки", "X", "Помощь", p.key("Esc", "B"), "К счетам")
 		return
 	}
-	keys := []string{"↑↓ ←→", "Выбор", p.key("Enter", "A"), "Открыть", "X", "Помощь"}
+	keys := []string{"↑↓ ←→", "Выбор", p.key("Enter", "A"), "Открыть", p.key("O", "Select"), "Новости", "X", "Помощь"}
 	if m.Page == app.Holdings {
-		keys = append(keys, "Y", "Обновить")
+		keys = append(keys, p.key("R", "Y"), "Обновить")
 	}
 	p.footer(append(keys, p.key("Esc", "B"), "Назад")...)
+}
+
+func (p *Renderer) calendarIcon(x, y int) {
+	p.round(x-11, y-9, 23, 21, 4, gold)
+	p.round(x-9, y-3, 19, 13, 2, base)
+	for _, dx := range []int{-6, 5} {
+		p.round(x+dx, y-12, 3, 6, 1, gold)
+	}
+	for i := range 5 {
+		p.box(x-7+i%3*6, y+i/3*5, 3, 3, gold)
+	}
 }
 
 func (p *Renderer) gear(x, y int) {

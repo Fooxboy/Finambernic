@@ -298,7 +298,7 @@ func (p *Renderer) cash(m *app.Model) {
 		p.text(35, y+34, -20, gold, v.Currency)
 		p.number(601, y+34, -22, 405, true, ink, portfolio.Format(portfolio.CashAmount(v), 2, 9, false))
 	}
-	p.footer("↑ ↓", "Валюты", "X", "История", p.key("R", "Y"), "Обновить", p.key("O", "Select"), "Заявки", p.key("Esc", "B"), "Назад")
+	p.footer("↑↓", "Валюты", p.key("Enter", "A"), "Календарь", "X", "История", p.key("R", "Y"), "Обновить", p.key("O", "Select"), "Заявки", p.key("Esc", "B"), "Назад")
 }
 
 func (p *Renderer) instrument(m *app.Model) {
@@ -388,7 +388,7 @@ func (p *Renderer) instrument(m *app.Model) {
 		}
 		p.tradeButtons(m, r)
 	}
-	mode, expand := "Линия", "Крупнее"
+	mode, expand := "Линия", "Зум"
 	if m.Line {
 		mode = "Свечи"
 	}
@@ -397,7 +397,7 @@ func (p *Renderer) instrument(m *app.Model) {
 		p.footer("← →", "Период", p.key("X", "L1"), mode, p.key("Enter", "X"), expand, p.key("Esc", "B"), "Назад")
 		return
 	}
-	p.footer("← →", "Период", "↓", "Стакан", p.key("Q", "L1"), mode, p.key("E", "R1"), "Инфо", p.key("Enter", "X"), expand, p.key("Esc", "B"), "Назад")
+	p.footer("←→", "Период", "↑", "Новости", "↓", "Стакан", p.key("Q", "L1"), mode, p.key("E", "R1"), "Инфо", p.key("Enter", "X"), expand, p.key("Esc", "B"), "Назад")
 }
 
 func showsTradeButtons(r portfolio.Row) bool {

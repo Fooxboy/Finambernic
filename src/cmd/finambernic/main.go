@@ -322,6 +322,12 @@ func (t *terminal) frame(keys []window.Key) (*image.RGBA, bool) {
 			t.feed.Analyze(&t.model)
 		case app.FetchOperations:
 			t.feed.LoadOperations(&t.model)
+		case app.FetchCalendar:
+			t.feed.LoadCalendar(&t.model)
+		case app.FetchNews:
+			t.feed.LoadNews(&t.model)
+		case app.LayoutArticle:
+			t.model.News.Lines = t.renderer.ArticleLines(t.model.News.Article)
 		case app.FetchMarket:
 			t.fetchMarket()
 		case app.SaveMarket:

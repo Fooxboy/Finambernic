@@ -208,7 +208,7 @@ func TestFeedVisibleSymbolsAndHistory(t *testing.T) {
 			}
 		}
 		m.Handle(app.Accept)
-		m.Handle(app.Up)
+		m.Handle(app.Right)
 		poll(f, &m)
 		poll(f, &m)
 		h := m.History[app.Series{Symbol: "a", Period: "H1"}]

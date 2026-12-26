@@ -33,7 +33,7 @@ func (m *Model) canOpenMenu() bool {
 		return false
 	}
 	switch m.Page {
-	case Accounts, Holdings, Market, Analytics, Cash, Instrument, Operations:
+	case Accounts, Holdings, Market, Analytics, Cash, Instrument, Operations, Calendar, News:
 		return true
 	}
 	return false
@@ -50,7 +50,7 @@ func (m *Model) currentSection() Section {
 		return NavMarket
 	case Analytics:
 		return NavAnalysis
-	case Cash:
+	case Cash, Calendar:
 		return NavCash
 	case Operations:
 		return NavOperations
@@ -108,9 +108,21 @@ func (m *Model) menuInput(k Key, now time.Time) Effect {
 		menu.Open = false
 	case Prev:
 		m.Security.open()
+	case Next:
+		menu.Open = false
+		if m.Page == News {
+			effect := m.closeNews()
+			if m.Page == Calendar {
+				return effect
+			}
+		}
+		return m.openCalendar()
+	case OrdersKey:
+		menu.Open = false
+		return m.openNews()
 	case Toggle:
 		menu.Open, m.Help = false, true
-	case ActionY:
+	case ActionY, Refresh:
 		if m.Page == Holdings {
 			menu.Open = false
 			return m.HandleAt(Refresh, now)
@@ -134,6 +146,15 @@ func (m *Model) menuInput(k Key, now time.Time) Effect {
 
 func (m *Model) navigate(item Section) Effect {
 	m.Menu.Open = false
+	if (m.Page == Calendar || m.Page == News) && item != NavOrders {
+		m.News = NewsView{}
+		m.Calendar = CalendarView{}
+		m.Analysis, m.Ops = Analysis{}, OperationsView{}
+		// Leaving the overlay via the menu abandons its origin. In particular,
+		// history returns to holdings and must not reopen an old market card.
+		m.Market.Card = domain.Listing{}
+		m.Info, m.Enlarged = false, false
+	}
 	pickDepth := item == NavDepth && m.MenuSymbol() == ""
 	if pickDepth {
 		item = NavMarket

@@ -24,6 +24,18 @@ func (p *Renderer) Draw(m *app.Model) *image.RGBA {
 		p.navigation(m)
 	case m.Book.Mode != 0:
 		p.orderBook(m)
+	case m.Page == app.News:
+		if m.Help {
+			p.newsHelp()
+		} else {
+			p.news(m)
+		}
+	case m.Page == app.Calendar:
+		if m.Help {
+			p.calendarHelp()
+		} else {
+			p.calendar(m)
+		}
 	case m.Page == app.Operations:
 		if m.Help {
 			p.operationsHelp()
@@ -153,6 +165,10 @@ func Animating(m *app.Model) bool {
 		}
 	case app.Operations:
 		return m.Ops.Loading
+	case app.Calendar:
+		return m.Calendar.Loading
+	case app.News:
+		return m.News.Loading
 	case app.Analytics:
 		return m.Analysis.Loading || m.Analysis.LoadingAssets
 	case app.Accounts:
@@ -474,7 +490,7 @@ func (p *Renderer) help(m *app.Model) {
 				{p.key("F1", "Start"), "Открыть меню"},
 			}
 		} else {
-			lines[1] = [2]string{"↓", "Биржевой стакан выбранной бумаги"}
+			lines[1] = [2]string{"↑ / ↓", "Новости компании / биржевой стакан"}
 			lines[2] = [2]string{p.key("Enter", "X"), "Увеличить график"}
 			lines[3] = [2]string{p.key("Q", "L1"), "Линия или свечи"}
 			lines[4] = [2]string{p.key("E", "R1"), "Информация о бумаге и добавление в избранное"}

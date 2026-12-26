@@ -56,7 +56,8 @@ func (m *Model) inputCue(prev *Model, k Key, effect Effect) sound.Cue {
 		return sound.Silent
 	case m.Page != prev.Page || m.Info != prev.Info || m.Enlarged != prev.Enlarged ||
 		m.Depth.Active != prev.Depth.Active || m.Market.Searching != prev.Market.Searching ||
-		m.Ops.Detail != prev.Ops.Detail || m.Ops.Filtering != prev.Ops.Filtering:
+		m.Ops.Detail != prev.Ops.Detail || m.Ops.Filtering != prev.Ops.Filtering || m.Calendar.Detail != prev.Calendar.Detail ||
+		m.News.Reading != prev.News.Reading:
 		if k == Back || prev.Depth.Active && !m.Depth.Active || prev.Enlarged && !m.Enlarged {
 			return sound.Back
 		}
@@ -111,6 +112,10 @@ func (m *Model) tabChanged(prev *Model) bool {
 		return a.Tab != b.Tab || a.Group != b.Group || a.Layout != b.Layout
 	case Operations:
 		return m.Ops.Days != prev.Ops.Days
+	case Calendar:
+		return m.Calendar.Actual != prev.Calendar.Actual || !m.Calendar.Month.Equal(prev.Calendar.Month)
+	case News:
+		return m.News.Scope != prev.News.Scope
 	case EnterKey:
 		return m.Keyboard.Keys() != prev.Keyboard.Keys()
 	}
@@ -122,6 +127,10 @@ func (m *Model) cursorMoved(prev *Model) bool {
 		return m.Book.Index != prev.Book.Index
 	}
 	switch m.Page {
+	case Calendar:
+		return m.Calendar.Index != prev.Calendar.Index
+	case News:
+		return m.News.Index != prev.News.Index || m.News.Top != prev.News.Top
 	case Operations:
 		a, b := &m.Ops, &prev.Ops
 		return a.Index != b.Index || a.Field != b.Field || a.group != b.group || a.Symbol != b.Symbol

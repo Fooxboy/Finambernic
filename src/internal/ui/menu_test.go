@@ -50,5 +50,12 @@ func TestNavigationScreens(t *testing.T) {
 			t.Fatal("history help should cover the loading indicator")
 		}
 		tradeFrame(t, p, &m, "operations-help")
+		m.Handle(app.Back)
+		m.Handle(app.Back)
+		m.Handle(app.Prev)
+		tradeFrame(t, p, &m, "nav-cash")
+		if m.Page != app.Cash || m.Handle(app.Accept) != app.FetchCalendar || !Animating(&m) {
+			t.Fatal("cash shortcut should open the payout calendar")
+		}
 	}
 }

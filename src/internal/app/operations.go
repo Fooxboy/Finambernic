@@ -77,8 +77,20 @@ func (o *OperationsView) TypeLabel() string { return operationLabels[o.group] }
 
 func (o *OperationsView) Filtered() bool { return o.group != allOperations || o.Symbol != "" }
 
-// TransactionCategory identifies income but does not distinguish coupons
-// and dividends. Only use a more specific label when the broker provides one.
+// The broker groups several kinds of income into one category. Keep history
+// and the calendar consistent even when a transaction has no description.
+func incomeKind(description string) string {
+	name := strings.ToLower(description)
+	switch {
+	case strings.Contains(name, "дивиденд"):
+		return "DIVIDEND"
+	case strings.Contains(name, "купон"):
+		return "COUPON"
+	default:
+		return "INCOME"
+	}
+}
+
 func movementLabel(tx *domain.Transaction) (operationGroup, string) {
 	switch tx.Category {
 	case "DEPOSIT":
@@ -86,14 +98,7 @@ func movementLabel(tx *domain.Transaction) (operationGroup, string) {
 	case "WITHDRAW":
 		return withdrawals, "Вывод средств"
 	case "INCOME":
-		name := strings.ToLower(tx.Name)
-		switch {
-		case strings.Contains(name, "дивиденд"):
-			return income, "Дивиденды"
-		case strings.Contains(name, "купон"):
-			return income, "Купон"
-		}
-		return income, "Доход"
+		return income, payoutLabel(incomeKind(tx.Name))
 	case "COMMISSION":
 		return commissions, "Комиссия"
 	case "TAX":

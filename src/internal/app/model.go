@@ -44,6 +44,8 @@ const (
 	Analytics
 	Market
 	Operations
+	Calendar
+	News
 )
 
 type Effect int
@@ -71,6 +73,9 @@ const (
 	FetchMarket
 	SaveMarket
 	FetchOperations
+	FetchCalendar
+	FetchNews
+	LayoutArticle
 	PreviewSound
 	SaveSound
 	SaveSecurity
@@ -116,6 +121,8 @@ type Model struct {
 	Portfolio                                 portfolio.Portfolio
 	Analysis                                  Analysis
 	Ops                                       OperationsView
+	Calendar                                  CalendarView
+	News                                      NewsView
 	Market                                    Browser
 	Depth                                     Depth
 	Menu                                      Menu
@@ -139,6 +146,8 @@ func (m *Model) Clear() {
 	m.Portfolio = portfolio.Portfolio{}
 	m.Analysis = Analysis{}
 	m.Ops = OperationsView{}
+	m.Calendar = CalendarView{}
+	m.News = NewsView{}
 	m.Market = Browser{}
 	m.Depth = Depth{}
 	m.Menu = Menu{}
@@ -308,6 +317,12 @@ func (m *Model) HandleAt(k Key, now time.Time) Effect {
 	if m.Page == Operations {
 		return m.operationsInput(k)
 	}
+	if m.Page == Calendar {
+		return m.calendarInput(k)
+	}
+	if m.Page == News {
+		return m.newsInput(k)
+	}
 	if m.Page == Market {
 		return m.marketInput(k)
 	}
@@ -393,6 +408,8 @@ func (m *Model) HandleAt(k Key, now time.Time) Effect {
 	case Holdings, Instrument, Cash:
 		if m.Page == Instrument && !m.Enlarged && m.Selected() != "" && m.Error == "" {
 			switch k {
+			case Up:
+				return m.openNews()
 			case Down:
 				m.Depth = Depth{Active: true}
 				return None
@@ -479,6 +496,8 @@ func (m *Model) HandleAt(k Key, now time.Time) Effect {
 			}
 		case Cash:
 			switch k {
+			case Accept:
+				return m.openCalendar()
 			case Toggle:
 				return m.openOperations()
 			case Up:

@@ -152,6 +152,22 @@ func (p *Renderer) footer(items ...string) {
 	if len(items) >= 12 {
 		size, padding, gap = 15, 5, 11
 	}
+	// Fit the entire hint row on the native display, including the longer
+	// keyboard equivalents of A and B. Prefer less space to smaller text.
+	if n := len(items) / 2; n >= 5 {
+		for {
+			space := 640 - 2*x
+			for i := 0; i+1 < len(items); i += 2 {
+				space -= max(24, p.width(-14, items[i])+13) + padding + p.width(size, items[i+1])
+			}
+			if space >= 7*(n-1) || size == 14 {
+				gap = min(gap, max(4, space/(n-1)))
+				break
+			}
+			size--
+			padding = 4
+		}
+	}
 	for i := 0; i+1 < len(items); i += 2 {
 		w := max(24, p.width(-14, items[i])+13)
 		p.round(x, 447, w, 24, 5, rgb(0x3a3b46))
