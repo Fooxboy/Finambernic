@@ -16,7 +16,7 @@ permissions:
 
 env:
   GO_VERSION: '1.26.12'
-  RELEASE_SERIES: '1.1'
+  RELEASE_SERIES: '1.2'
 
 jobs:
   test:
