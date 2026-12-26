@@ -10,29 +10,39 @@ git config user.email 'test@example.invalid'
 
 expect() {
     local got
-    got=$(bash "$script" "$1")
-    [[ $got == "$2" ]] || { echo "Expected $2, got $got" >&2; exit 1; }
+    got=$(bash "$script")
+    [[ $got == "$1" ]] || { echo "Expected $1, got $got" >&2; exit 1; }
 }
 
 git commit -qm initial --allow-empty
-expect 1.1 1.1.0
+expect 1.0.0
 git tag -a v1.0.0 -m initial
 git commit -qm update --allow-empty
 git tag v1.1.5-rc.1
 git tag v2.0.0-beta
-expect 1.1 1.1.0
+expect 1.1.0
 git tag v1.1.0
-expect 1.1 1.1.0
-git commit -qm patch --allow-empty
-expect 1.1 1.1.1
-expect 1.2 1.2.0
-git tag v1.1.9
-git commit -qm tenth --allow-empty
-git tag -a v1.1.10 -m tenth
-expect 1.1 1.1.10
-git commit -qm next --allow-empty
-expect 1.1 1.1.11
-if bash "$script" 1.0 2>/dev/null; then exit 1; fi
+expect 1.1.0
+git commit -qm 'feat: add news' --allow-empty
+expect 1.2.0
+git tag v1.2.0
+git commit -qm 'ci: change release settings [skip release]' --allow-empty
+expect dev
+git commit -qm 'hotfix: restore feed' --allow-empty
+expect 1.2.1
+git tag v1.2.1
+expect 1.2.1
+git commit -qm 'hotfix(news): fix reconnect' --allow-empty
+expect 1.2.2
+git tag v1.2.9
+git commit -qm 'Merge pull request #10 [hotfix]' --allow-empty
+expect 1.2.10
+git tag -a v1.2.10 -m tenth
+expect 1.2.10
+git commit -qm 'feat: document hotfix rules' --allow-empty
+expect 1.3.0
 git checkout -q --detach v1.1.0
-expect 1.1 dev
+expect dev
+git commit -qm 'diverged' --allow-empty
+if bash "$script" 2>/dev/null; then exit 1; fi
 echo 'Release version checks passed.'

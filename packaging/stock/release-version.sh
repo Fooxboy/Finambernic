@@ -2,9 +2,12 @@
 # Run in a full checkout with tags. Print the version used by both the
 # ARM64 build and the publisher. "dev" means test without publishing.
 set -euo pipefail
-series=${1:?expected a release series such as 1.1}
 number='(0|[1-9][0-9]*)'
-[[ $series =~ ^$number\.$number$ ]] || { echo "Invalid release series" >&2; exit 1; }
+subject=$(git log -1 --format=%s)
+if [[ $subject == *'[skip release]'* ]]; then
+    echo dev
+    exit 0
+fi
 
 tags=$(git tag --list 'v*' --sort=-version:refname)
 while read -r tag; do
@@ -19,14 +22,17 @@ while read -r tag; do
     elif ! git merge-base --is-ancestor "$tag" HEAD; then
         echo "Latest release $tag is outside this branch's history" >&2
         exit 1
-    elif [[ ${version%.*} == "$series" ]]; then
-        echo "$series.$(( ${version##*.} + 1 ))"
-    elif [[ $(printf '%s\n' "${version%.*}" "$series" | sort -V | tail -1) == "$series" ]]; then
-        echo "$series.0"
     else
-        echo "Release series $series precedes $tag" >&2
-        exit 1
+        # A normal push starts a new minor release. Only an explicit
+        # hotfix on the tip of master may increment the patch component.
+        IFS=. read -r major minor patch <<< "$version"
+        hotfix='^hotfix(\([^)]+\))?:'
+        if [[ $subject =~ $hotfix || $subject == *'[hotfix]'* ]]; then
+            echo "$major.$minor.$((patch + 1))"
+        else
+            echo "$major.$((minor + 1)).0"
+        fi
     fi
     exit 0
 done <<< "$tags"
-echo "$series.0"
+echo 1.0.0
